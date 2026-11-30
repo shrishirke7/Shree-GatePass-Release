@@ -138,6 +138,8 @@
     .b-checkedout { background: #e2e8f0; color: #334155; }
     .b-rejected { background: #fee2e2; color: #991b1b; }
     .b-overdue { background: #fee2e2; color: #b91c1c; }
+    .b-atgate { background: #fff4e5; color: #9a4a05; }
+    .b-parcel { background: #e0f2fe; color: #075985; }
 
     .modal-backdrop { position: fixed; inset: 0; z-index: 3000; background: rgba(9, 25, 18, 0.56); display: grid; place-items: center; padding: 16px; overflow-y: auto; }
     .modal-card { width: min(100%, 620px); background: #fff; border-radius: 18px; padding: 20px 22px; box-shadow: 0 24px 64px rgba(0,0,0,0.28); max-height: 90vh; overflow-y: auto; }
@@ -365,12 +367,15 @@
         </section>
 
         <section id="view-visitors" class="view-pane hidden">
-          <div class="page-hd"><div><h1>Visitor Pass Management</h1><p>4-Step Lifecycle: <b>Pending Approval</b> → <b>Approved</b> → <b>Checked In</b> → <b>Checked Out</b></p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" onclick="exportReport('visitors','xlsx')">📊 Excel (.xlsx)</button><button type="button" class="btn btn-soft" onclick="exportReport('visitors','zip')">📦 Excel + Photos (.zip)</button><button type="button" id="vBtnNewVisitor" class="btn btn-primary" onclick="openNewVisitorModal()">+ New Visitor Entry</button></div></div>
+          <div class="page-hd"><div><h1>Visitor Pass &amp; Parcel Management</h1><p>Visitor Lifecycle (<b>Pending</b> → <b>Approved</b> → <b>Checked In</b> → <b>Checked Out</b>) &amp; <b>📦 Parcel / Delivery Drop-Off</b></p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" onclick="exportReport('visitors','xlsx')">📊 Excel (.xlsx)</button><button type="button" class="btn btn-soft" onclick="exportReport('visitors','zip')">📦 Excel + Photos (.zip)</button><button type="button" id="vBtnNewVisitor" class="btn btn-primary" onclick="openNewVisitorModal()">+ New Visitor / Parcel</button></div></div>
           <div class="card">
             <div class="toolbar">
-              <input id="vSearch" class="input" style="min-width:220px" placeholder="Search name, mobile, host, company…" oninput="renderVisitors()">
+              <input id="vSearch" class="input" style="min-width:220px" placeholder="Search name, parcel item, mobile, host, company…" oninput="renderVisitors()">
               <div class="pill-tabs" id="vStatusTabs">
                 <button class="pill-tab active" onclick="setVTab('all', this)">All</button>
+                <button class="pill-tab" onclick="setVTab('At Gate', this)">📦 Parcel at Gate</button>
+                <button class="pill-tab" onclick="setVTab('Collected', this)">✓ Collected</button>
+                <button class="pill-tab" onclick="setVTab('PARCELS', this)">📦 All Parcels</button>
                 <button class="pill-tab" onclick="setVTab('Pending', this)">Pending Approval</button>
                 <button class="pill-tab" onclick="setVTab('Approved', this)">Approved</button>
                 <button class="pill-tab" onclick="setVTab('Checked In', this)">Checked In</button>
@@ -977,7 +982,7 @@
     async function loadNotifs() { APP.notifications = hasPerm('notifications', 'ro') ? ((await api('/api/notifications/history')).notifications || []) : []; updateBadges(); renderLiveStayBanner(); }
 
     function updateBadges() {
-      const pendingV = hasPerm('visitors', 'ro') ? APP.visitors.filter(v => v.status === 'Pending').length : 0;
+      const pendingV = hasPerm('visitors', 'ro') ? APP.visitors.filter(v => v.status === 'Pending' || v.status === 'At Gate').length : 0;
       const overdueM = hasPerm('gatepasses', 'ro') ? APP.gatePasses.filter(g => g.overdue || (g.isReturnable && !g.returnedAt)).length : 0;
       const unreadN = hasPerm('notifications', 'ro') ? groupNotifications(APP.notifications).filter(g => g.unreadCount > 0).length : 0;
       const sbV = document.getElementById('sbBadgePending'); sbV.textContent = pendingV; sbV.classList.toggle('hidden', !pendingV);
@@ -1031,15 +1036,17 @@
 
     function visitorStayFlagsHtml(v) {
       const chips = [];
-      if (v.expectedDurationLabel) chips.push(`<span class="badge" style="background:#f1f5f9;color:#334155">⏱ ${esc(v.expectedDurationLabel)}</span>`);
+      const isP = v.entryType === 'parcel';
+      if (isP) chips.push(`<span class="badge b-parcel">📦 ${esc(v.parcelCategory || 'Parcel')}</span>`);
+      if (v.expectedDurationLabel && !isP) chips.push(`<span class="badge" style="background:#f1f5f9;color:#334155">⏱ ${esc(v.expectedDurationLabel)}</span>`);
       if (v.isOverstay) {
         const overM = Math.max(1, v.varianceMinutes || 1);
-        chips.push(`<span class="badge b-overdue">⚠ Time Elapsed (+${formatMins(overM)})</span>`);
+        chips.push(`<span class="badge b-overdue">${isP ? `⚠ Pickup Pending (+${formatMins(overM)})` : `⚠ Time Elapsed (+${formatMins(overM)})`}</span>`);
       }
-      if (v.status === 'Approved' && v.totalGateCount > 1) {
+      if (!isP && v.status === 'Approved' && v.totalGateCount > 1) {
         chips.push(`<span class="badge b-approved">🛡 Gates ${v.completedGateCount}/${v.totalGateCount}</span>`);
       }
-      if (v.status === 'Checked Out' && v.checkoutType) {
+      if (!isP && v.status === 'Checked Out' && v.checkoutType) {
         const cls = v.checkoutType === 'Early Leave' ? 'b-pending' : (v.checkoutType === 'Extended / Overstay' ? 'b-overdue' : 'b-approved');
         const icon = v.checkoutType === 'Early Leave' ? '⚡ ' : (v.checkoutType === 'Extended / Overstay' ? '⏱ ' : '✓ ');
         chips.push(`<span class="badge ${cls}">${icon}${esc(v.checkoutType)}</span>`);
@@ -1058,18 +1065,19 @@
 
       const subEl = document.getElementById('dashSubtitle');
       if (subEl) {
-        if (canVisitors && canMaterials) subEl.textContent = 'Live visitor approvals, active guests inside plant & material movement summary.';
-        else if (canVisitors) subEl.textContent = 'Live visitor approvals & active guests inside plant summary.';
+        if (canVisitors && canMaterials) subEl.textContent = 'Live visitor approvals, active guests inside plant, parcels at gate & material movement summary.';
+        else if (canVisitors) subEl.textContent = 'Live visitor approvals, parcels waiting at gate & active guests summary.';
         else if (canMaterials) subEl.textContent = 'Material inward/outward movement, returnables & overdue tracking summary.';
         else subEl.textContent = 'Quick overview of your permitted workspace modules.';
       }
 
       const fac = document.getElementById('globalFactoryFilter').value;
       const kpiHtml = [];
-      let pending = [], approved = [], inside = [], retPending = [], overdue = [];
+      let atGate = [], pending = [], approved = [], inside = [], retPending = [], overdue = [];
 
       if (canVisitors) {
         const vs = APP.visitors.filter(v => !fac || !v.factory || v.factory === fac);
+        atGate = vs.filter(v => v.status === 'At Gate');
         pending = vs.filter(v => v.status === 'Pending');
         approved = vs.filter(v => v.status === 'Approved');
         inside = vs.filter(v => v.status === 'Checked In');
@@ -1077,6 +1085,7 @@
           `<div class="kpi" style="border-left-color:#d97706"><div class="kpi-lbl">Waiting Approval</div><div class="kpi-val">${pending.length}</div></div>`,
           `<div class="kpi" style="border-left-color:#157a54"><div class="kpi-lbl">Approved (At Gate)</div><div class="kpi-val">${approved.length}</div></div>`,
           `<div class="kpi" style="border-left-color:#1d5fb8"><div class="kpi-lbl">Checked In (Inside)</div><div class="kpi-val">${inside.length}</div></div>`,
+          `<div class="kpi" style="border-left-color:#0d9488"><div class="kpi-lbl">Parcels at Gate</div><div class="kpi-val">${atGate.length}</div></div>`,
         );
       }
 
@@ -1127,17 +1136,20 @@
       }
 
       if (canVisitors) {
-        const vQ = [...pending, ...approved, ...inside].slice(0, 8);
-        document.getElementById('dashVisitorQueue').innerHTML = vQ.length ? vQ.map(v => `
+        const vQ = [...atGate, ...pending, ...approved, ...inside].slice(0, 8);
+        document.getElementById('dashVisitorQueue').innerHTML = vQ.length ? vQ.map(v => {
+          const isP = v.entryType === 'parcel';
+          return `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);flex-wrap:wrap">
             <div>
-              <b>${esc(v.visitorName)}</b> <span style="color:var(--muted);font-size:12px">(${esc(v.company || v.phone)})</span><br>
-              <span style="font-size:12px;color:var(--muted)">Meet: <b>${esc(v.hostName || v.department)}</b> · ${statusBadge(v.status)} ${visitorStayFlagsHtml(v)}</span>
-              ${v.status === 'Approved' && v.nextGateLayer && v.totalGateCount > 1 ? `<div style="font-size:11.5px;color:var(--accent-dark);margin-top:3px">Next Gate: <b>${esc(v.nextGateLayer.name)}</b></div>` : ''}
+              <b>${isP ? `📦 ${esc(v.parcelItem || v.visitorName)}` : esc(v.visitorName)}</b> <span style="color:var(--muted);font-size:12px">(${esc(v.company || v.phone || (isP ? 'Parcel' : ''))})</span><br>
+              <span style="font-size:12px;color:var(--muted)">${isP ? 'For' : 'Meet'}: <b>${esc(v.hostName || v.department)}</b> · ${statusBadge(v.status)} ${visitorStayFlagsHtml(v)}</span>
+              ${!isP && v.status === 'Approved' && v.nextGateLayer && v.totalGateCount > 1 ? `<div style="font-size:11.5px;color:var(--accent-dark);margin-top:3px">Next Gate: <b>${esc(v.nextGateLayer.name)}</b></div>` : ''}
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap">${visitorActionsHtml(v)}</div>
           </div>
-        `).join('') : '<p style="color:var(--muted)">No pending or active visitors right now.</p>';
+        `;
+        }).join('') : '<p style="color:var(--muted)">No pending visitors or parcels right now.</p>';
       } else {
         document.getElementById('dashVisitorQueue').innerHTML = '';
       }
@@ -1175,6 +1187,8 @@
     }
 
     function statusBadge(s) {
+      if (s === 'At Gate') return '<span class="badge b-atgate">📦 At Gate · Collect</span>';
+      if (s === 'Collected') return '<span class="badge b-approved">✓ Collected</span>';
       if (s === 'Approved') return '<span class="badge b-approved">✓ Approved (Allow In)</span>';
       if (s === 'Checked In') return '<span class="badge b-checkedin">📍 Checked In</span>';
       if (s === 'Checked Out') return '<span class="badge b-checkedout">🚪 Checked Out</span>';
@@ -1209,7 +1223,9 @@
       const canWrite = hasPerm('visitors', 'rw');
       const btns = [];
       if (canWrite) {
-        if (v.status === 'Pending') {
+        if (v.status === 'At Gate') {
+          btns.push(`<button class="btn btn-primary" onclick="openParcelCollectModal('${esc(v.id)}')">✓ Collected</button>`, `<button class="btn btn-soft" onclick="openStayResponseModal('${esc(v.id)}')">💬 Reply / Note</button>`);
+        } else if (v.status === 'Pending') {
           btns.push(`<button class="btn btn-primary" onclick="decideVisitor('${esc(v.id)}','Approved')">✓ Approve</button>`, `<button class="btn btn-danger" onclick="decideVisitor('${esc(v.id)}','Rejected')">✕ Reject</button>`);
         } else if (v.status === 'Approved') {
           const gateLabel = (v.totalGateCount > 1 && v.nextGateLayer)
@@ -1228,13 +1244,17 @@
     function renderVisitors() {
       document.getElementById('vBtnNewVisitor')?.classList.toggle('hidden', !hasPerm('visitors', 'rw'));
       const fac = document.getElementById('globalFactoryFilter').value, q = (document.getElementById('vSearch').value || '').trim().toLowerCase();
-      const rows = APP.visitors.filter(v => (!fac || !v.factory || v.factory === fac) && (APP.vTab === 'all' || v.status === APP.vTab) && (!q || `${v.id} ${v.visitorName} ${v.phone} ${v.company} ${v.hostName} ${v.department}`.toLowerCase().includes(q)));
+      const rows = APP.visitors.filter(v => (!fac || !v.factory || v.factory === fac) && (APP.vTab === 'PARCELS' ? v.entryType === 'parcel' : (APP.vTab === 'all' || v.status === APP.vTab)) && (!q || `${v.id} ${v.visitorName} ${v.parcelItem || ''} ${v.parcelCategory || ''} ${v.phone} ${v.company} ${v.hostName} ${v.department}`.toLowerCase().includes(q)));
       document.getElementById('vTableBody').innerHTML = rows.length ? rows.map(v => {
+        const isP = v.entryType === 'parcel';
         const thumbs = [...(v.selfiePhotos || []), ...(v.idCardPhotos || [])];
-        const gateTrail = (v.gateCheckins || []).map(c => `🛡 ${esc(c.layerName)} (${new Date(c.checkedInAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})})`).join('<br>');
+        const gateTrail = (!isP ? (v.gateCheckins || []) : []).map(c => `🛡 ${esc(c.layerName)} (${new Date(c.checkedInAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})})`).join('<br>');
+        const col2 = isP
+          ? `<b>📦 ${esc(v.parcelItem || v.visitorName)}</b><br><span style="font-size:12px;color:var(--muted)">From: ${esc(v.company || '-')} · Rider: ${esc(v.visitorName || '-')}${v.phone ? ` (${esc(v.phone)})` : ''}</span><br><span style="font-size:11.5px;color:var(--muted)">${esc(v.parcelCategory || 'Parcel')}${v.notes ? ` · ${esc(v.notes)}` : ''}</span>`
+          : `<b>${esc(v.visitorName)}</b><br><span style="font-size:12px;color:var(--muted)">${esc(v.company || '-')} · ${esc(v.phone || '-')}</span><br><span style="font-size:11.5px;color:var(--muted)">Purpose: ${esc(v.purpose || '-')}</span>`;
         return `<tr>
           <td><b>${esc(v.id)}</b><br><span style="font-size:11.5px;color:var(--muted)">${new Date(v.entryTime).toLocaleString([], {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</span></td>
-          <td><b>${esc(v.visitorName)}</b><br><span style="font-size:12px;color:var(--muted)">${esc(v.company || '-')} · ${esc(v.phone || '-')}</span><br><span style="font-size:11.5px;color:var(--muted)">Purpose: ${esc(v.purpose || '-')}</span></td>
+          <td>${col2}</td>
           <td><b>${esc(v.hostName || 'Whole Dept')}</b><br><span style="font-size:12px;color:var(--muted)">${esc(v.department || '-')} · ${esc(v.factory || '-')}</span></td>
           <td>${thumbs.length ? `<div class="thumb-row">${thumbs.map(u => mediaThumbHtml(u)).join('')}</div>` : '<span style="color:var(--muted);font-size:12px">—</span>'}</td>
           <td>
@@ -1242,16 +1262,16 @@
             <div style="font-size:11px;color:var(--muted);margin-top:4px;line-height:1.45">
               ${v.approvedBy ? `Approved: ${esc(v.approvedBy)}<br>` : ''}
               ${gateTrail ? `${gateTrail}<br>` : ''}
-              ${v.status === 'Approved' && v.nextGateLayer && v.totalGateCount > 1 ? `<span style="color:var(--accent-dark);font-weight:700">Next Gate: ${esc(v.nextGateLayer.name)}</span><br>` : ''}
+              ${!isP && v.status === 'Approved' && v.nextGateLayer && v.totalGateCount > 1 ? `<span style="color:var(--accent-dark);font-weight:700">Next Gate: ${esc(v.nextGateLayer.name)}</span><br>` : ''}
               ${v.checkedInAt ? `In: ${new Date(v.checkedInAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.checkedInBy)})<br>` : ''}
               ${v.expectedCheckoutAt && v.status === 'Checked In' ? `Due Out: ${new Date(v.expectedCheckoutAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}<br>` : ''}
-              ${v.overstayReason ? `<span style="color:#9a4a05"><b>Stay Reason:</b> ${esc(v.overstayReason)}</span><br>` : ''}
-              ${v.checkedOutAt ? `Out: ${new Date(v.checkedOutAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.checkedOutBy)})${v.checkoutNote ? ` · ${esc(v.checkoutNote)}` : ''}` : ''}
+              ${v.overstayReason ? `<span style="color:#9a4a05"><b>${isP ? 'Pickup Note' : 'Stay Reason'}:</b> ${esc(v.overstayReason)}</span><br>` : ''}
+              ${v.parcelCollectedAt ? `Collected: ${new Date(v.parcelCollectedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.parcelCollectedBy)})${v.parcelCollectionNote ? ` · ${esc(v.parcelCollectionNote)}` : ''}` : (v.checkedOutAt ? `Out: ${new Date(v.checkedOutAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.checkedOutBy)})${v.checkoutNote ? ` · ${esc(v.checkoutNote)}` : ''}` : '')}
             </div>
           </td>
           <td><div style="display:flex;gap:6px;flex-wrap:wrap">${visitorActionsHtml(v, true)}</div></td>
         </tr>`;
-      }).join('') : '<tr><td colspan="6" style="color:var(--muted)">No matching visitor passes found.</td></tr>';
+      }).join('') : '<tr><td colspan="6" style="color:var(--muted)">No matching visitor passes or parcels found.</td></tr>';
     }
     async function decideVisitor(vid, decision) {
       let reason = decision === 'Rejected' ? (prompt('Reason for rejection (optional):') || '') : '';
@@ -1323,15 +1343,66 @@
       await checkoutVisitor(vid, note, earlyLeave);
     }
 
+    async function collectParcel(vid, collectedBy = '', note = '') {
+      try {
+        const res = await api(`/api/visitors/${encodeURIComponent(vid)}/parcel-collect`, {
+          method: 'POST',
+          body: JSON.stringify({ collectedBy, note }),
+        });
+        showToast(`Parcel Collected (${res.visitor?.parcelCollectedBy || 'Done'})`);
+        await Promise.all([loadVisitors(), loadNotifs()]);
+        renderCurrentView();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    function openParcelCollectModal(vid) {
+      const v = APP.visitors.find(x => x.id === vid);
+      if (!v) return;
+      const defaultCollector = v.hostName || APP.user?.full_name || '';
+      openModal(`
+        <div class="modal-hd"><h2>📦 Mark Parcel Collected · ${esc(v.parcelItem || v.visitorName)}</h2><button class="btn" onclick="closeModal()">✕</button></div>
+        <div style="background:var(--surface-soft);border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12.5px;margin-bottom:12px">
+          <b>${esc(v.id)}</b> · Item: <b>${esc(v.parcelItem || '-')}</b> (${esc(v.parcelCategory || 'Parcel')})<br>
+          From: <b>${esc(v.company || '-')}</b> · For: <b>${esc(v.hostName || v.department || 'Team')}</b>
+        </div>
+        <form onsubmit="submitParcelCollectModal(event, '${esc(v.id)}')" class="form-2">
+          <div class="f-group full">
+            <label>Collected By (Person Name) *</label>
+            <input id="pcBy" required value="${esc(defaultCollector)}" placeholder="Who picked up the parcel?">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+              ${v.hostName ? `<button type="button" class="btn" style="padding:4px 9px;font-size:11.5px" onclick="document.getElementById('pcBy').value='${esc(v.hostName)}'">${esc(v.hostName)} (Recipient)</button>` : ''}
+              <button type="button" class="btn" style="padding:4px 9px;font-size:11.5px" onclick="document.getElementById('pcBy').value='Office Boy / Peon'">Office Boy / Peon</button>
+              <button type="button" class="btn" style="padding:4px 9px;font-size:11.5px" onclick="document.getElementById('pcBy').value='Colleague'">Colleague</button>
+            </div>
+          </div>
+          <div class="f-group full">
+            <label>Handover / Collection Note (Optional)</label>
+            <input id="pcNote" placeholder="e.g. Collected from Main Gate Security desk">
+          </div>
+          <div class="f-group full"><button type="submit" class="btn btn-primary btn-full">✓ Confirm Parcel Collected</button></div>
+        </form>
+      `);
+    }
+    async function submitParcelCollectModal(e, vid) {
+      e.preventDefault();
+      const by = document.getElementById('pcBy')?.value.trim() || '';
+      const note = document.getElementById('pcNote')?.value.trim() || '';
+      closeModal();
+      await collectParcel(vid, by, note);
+    }
+
     async function sendStayResponse(vid, action, reason = '', extendMinutes = 30) {
       try {
         const res = await api(`/api/visitors/${encodeURIComponent(vid)}/stay-response`, {
           method: 'POST',
           body: JSON.stringify({ action, reason, extendMinutes }),
         });
-        showToast(res.action === 'checked_out'
-          ? `Visitor Checked Out (${res.visitor?.checkoutType || 'Left'})`
-          : `Updated: Visitor still inside (+${extendMinutes}m)`);
+        if (res.action === 'collected') showToast('Parcel marked Collected!');
+        else if (res.action === 'parcel_replied') showToast(`Pickup instruction sent (+${extendMinutes}m)`);
+        else if (res.action === 'checked_out') showToast(`Visitor Checked Out (${res.visitor?.checkoutType || 'Left'})`);
+        else showToast(`Updated: Visitor still inside (+${extendMinutes}m)`);
         await Promise.all([loadVisitors(), loadNotifs()]);
         renderCurrentView();
       } catch (err) {
@@ -1342,6 +1413,39 @@
     function openStayResponseModal(vid) {
       const v = APP.visitors.find(x => x.id === vid);
       if (!v) return;
+      const isP = v.entryType === 'parcel' || v.status === 'At Gate';
+      if (isP) {
+        openModal(`
+          <div class="modal-hd"><h2>📦 Parcel Pickup / Reply · ${esc(v.parcelItem || v.visitorName)}</h2><button class="btn" onclick="closeModal()">✕</button></div>
+          <div style="background:#f3faf8;border:1px solid #bce0d6;border-radius:10px;padding:10px;font-size:12.5px;margin-bottom:12px">
+            <b>${esc(v.id)}</b> · Item: <b>${esc(v.parcelItem || '-')}</b> (${esc(v.parcelCategory || 'Parcel')})<br>
+            From: <b>${esc(v.company || '-')}</b> · For: <b>${esc(v.hostName || v.department || 'Team')}</b> · Arrived: <b>${new Date(v.entryTime).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</b>
+          </div>
+          <form onsubmit="submitStayResponseModal(event, '${esc(v.id)}')" class="form-2">
+            <div class="f-group full">
+              <label>Pickup Instruction / Reply to Security *</label>
+              <input id="srReason" value="${esc(v.overstayReason || '')}" placeholder="e.g. Coming in 5 mins / Keep at gate / Hand over to Suresh">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <button type="button" class="btn" style="padding:4px 9px;font-size:11.5px" onclick="document.getElementById('srReason').value='Coming in 5 mins to collect'">Coming in 5 mins</button>
+                <button type="button" class="btn" style="padding:4px 9px;font-size:11.5px" onclick="document.getElementById('srReason').value='Please keep at Security Desk, will pick up later'">Keep at Security Desk</button>
+                <button type="button" class="btn" style="padding:4px 9px;font-size:11.5px" onclick="document.getElementById('srReason').value='Sending Peon / Colleague to collect'">Sending Peon / Colleague</button>
+              </div>
+            </div>
+            <div class="f-group full">
+              <label>Remind Again After (If Still Uncollected)</label>
+              <select id="srExtend">
+                <option value="10">+10 Minutes</option>
+                <option value="15" selected>+15 Minutes</option>
+                <option value="30">+30 Minutes</option>
+                <option value="60">+1 Hour</option>
+              </select>
+            </div>
+            <div class="f-group"><button type="submit" class="btn btn-soft btn-full">💬 Send Reply Note</button></div>
+            <div class="f-group"><button type="button" class="btn btn-primary btn-full" onclick="closeModal();openParcelCollectModal('${esc(v.id)}')">✓ Mark Collected</button></div>
+          </form>
+        `);
+        return;
+      }
       openModal(`
         <div class="modal-hd"><h2>⏱ Visitor Stay Status · ${esc(v.visitorName)}</h2><button class="btn" onclick="closeModal()">✕</button></div>
         <div style="background:var(--surface-soft);border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12.5px;margin-bottom:12px">
@@ -1388,6 +1492,7 @@
     function openVisitorDetailsModal(vid) {
       const v = APP.visitors.find(x => x.id === vid);
       if (!v) return;
+      const isP = v.entryType === 'parcel';
       const thumbs = [...(v.selfiePhotos || []), ...(v.idCardPhotos || [])];
       const layers = v.gateLayers || [];
       const checkins = v.gateCheckins || [];
@@ -1409,7 +1514,12 @@
       `).join('') : '<div style="font-size:12px;color:var(--muted)">No timeline logs recorded yet.</div>';
 
       let durationAssess = 'Pending Gate Entry';
-      if (v.status === 'Approved') durationAssess = 'Approved — Waiting at Security Gate';
+      if (v.status === 'At Gate') {
+        durationAssess = `Waiting at Gate for pickup (${v.actualDurationMinutes !== null && v.actualDurationMinutes !== undefined ? formatMins(v.actualDurationMinutes) : 'Just arrived'})`;
+      } else if (v.status === 'Collected') {
+        const spent = v.actualDurationMinutes !== null && v.actualDurationMinutes !== undefined ? ` · Pickup after ${formatMins(v.actualDurationMinutes)}` : '';
+        durationAssess = `Parcel Collected by ${v.parcelCollectedBy || v.checkedOutBy || 'Recipient'}${spent}`;
+      } else if (v.status === 'Approved') durationAssess = 'Approved — Waiting at Security Gate';
       else if (v.status === 'Rejected') durationAssess = `Rejected${v.rejectedReason ? ': ' + v.rejectedReason : ''}`;
       else if (v.status === 'Checked In') {
         durationAssess = v.isOverstay
@@ -1423,7 +1533,9 @@
       const canWrite = hasPerm('visitors', 'rw');
       const quickBtns = [];
       if (canWrite) {
-        if (v.status === 'Pending') {
+        if (v.status === 'At Gate') {
+          quickBtns.push(`<button class="btn btn-primary" onclick="openParcelCollectModal('${esc(v.id)}')">✓ Mark Collected</button>`, `<button class="btn btn-soft" onclick="openStayResponseModal('${esc(v.id)}')">💬 Reply Pickup Note</button>`);
+        } else if (v.status === 'Pending') {
           quickBtns.push(`<button class="btn btn-primary" onclick="closeModal();decideVisitor('${esc(v.id)}','Approved')">✓ Approve</button>`, `<button class="btn btn-danger" onclick="closeModal();decideVisitor('${esc(v.id)}','Rejected')">✕ Reject</button>`);
         } else if (v.status === 'Approved') {
           const gl = (v.totalGateCount > 1 && v.nextGateLayer) ? `📍 Check In (${v.nextGateLayer.name})` : '📍 Check In';
@@ -1433,47 +1545,68 @@
         }
       }
 
+      const infoGridHtml = isP ? `
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;background:#f3faf8;border:1px solid #bce0d6;border-radius:12px;padding:12px;font-size:12.5px">
+          <div><span style="color:var(--muted)">Parcel / Food Item:</span><br><b>📦 ${esc(v.parcelItem || '-')}</b></div>
+          <div><span style="color:var(--muted)">Category:</span><br><b>${esc(v.parcelCategory || 'Parcel / Delivery')}</b></div>
+          <div><span style="color:var(--muted)">Hotel / Courier / Sender:</span><br><b>${esc(v.company || '-')}</b></div>
+          <div><span style="color:var(--muted)">Delivery Person:</span><br><b>${esc(v.visitorName || '-')}</b>${v.phone ? ` (${esc(v.phone)})` : ''}</div>
+          <div><span style="color:var(--muted)">Parcel For (Recipient):</span><br><b>${esc(v.hostName || 'Whole Dept')}</b> (${esc(v.department || '-')})</div>
+          <div><span style="color:var(--muted)">Factory / Vehicle:</span><br><b>${esc(v.factory || 'Main Gate')}</b> · ${esc(v.vehicleNo || 'No Vehicle')}</div>
+          ${v.notes ? `<div style="grid-column:1/-1"><span style="color:var(--muted)">Drop Desk / Remarks:</span><br><b>${esc(v.notes)}</b></div>` : ''}
+        </div>
+      ` : `
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:12.5px">
+          <div><span style="color:var(--muted)">Visitor:</span><br><b>${esc(v.visitorName)}</b> (${esc(v.phone || '-')})</div>
+          <div><span style="color:var(--muted)">Company / City:</span><br><b>${esc(v.company || '-')}</b></div>
+          <div><span style="color:var(--muted)">To Meet:</span><br><b>${esc(v.hostName || 'Whole Dept')}</b> (${esc(v.department || '-')})</div>
+          <div><span style="color:var(--muted)">Factory / Vehicle:</span><br><b>${esc(v.factory || 'General')}</b> · ${esc(v.vehicleNo || 'No Vehicle')}</div>
+          <div style="grid-column:1/-1"><span style="color:var(--muted)">Purpose of Visit:</span><br><b>${esc(v.purpose || '-')}</b>${v.notes ? ` · Notes: ${esc(v.notes)}` : ''}</div>
+        </div>
+      `;
+
+      const timeCardHtml = isP ? `
+        <div style="background:#f4faf7;border:1px solid #cce3d6;border-radius:12px;padding:12px;font-size:12.5px">
+          <div style="font-weight:800;margin-bottom:6px">📦 Parcel Arrival &amp; Collection Status</div>
+          <div><b>Arrived At Gate:</b> ${new Date(v.entryTime).toLocaleString([], {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})} &nbsp;|&nbsp; <b>Logged By:</b> ${esc(v.createdBy || 'Gate')}</div>
+          <div style="margin-top:4px"><b>Status Summary:</b> ${esc(durationAssess)}</div>
+          ${v.parcelCollectedAt ? `<div style="margin-top:4px"><b>Collected At:</b> ${new Date(v.parcelCollectedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} · <b>Collected By:</b> ${esc(v.parcelCollectedBy || '-')}</div>` : ''}
+          ${v.overstayReason ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff8eb;border:1px solid #f5d08a"><b>Latest Pickup Reply:</b> ${esc(v.overstayReason)}</div>` : ''}
+          ${v.parcelCollectionNote ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff;border:1px solid var(--border)"><b>Collection Note:</b> ${esc(v.parcelCollectionNote)}</div>` : ''}
+        </div>
+      ` : `
+        <div style="background:#f4faf7;border:1px solid #cce3d6;border-radius:12px;padding:12px;font-size:12.5px">
+          <div style="font-weight:800;margin-bottom:6px">⏱ Time &amp; Stay Assessment</div>
+          <div><b>Expected Duration:</b> ${esc(v.expectedDurationLabel || 'Not specified')} &nbsp;|&nbsp; <b>Assessment:</b> ${esc(durationAssess)}</div>
+          <div style="margin-top:4px">
+            <b>Entry:</b> ${new Date(v.entryTime).toLocaleString([], {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}
+            ${v.approvedAt ? ` &nbsp;|&nbsp; <b>Approved:</b> ${new Date(v.approvedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.approvedBy)})` : ''}
+          </div>
+          <div style="margin-top:4px">
+            <b>Factory IN:</b> ${v.checkedInAt ? `${new Date(v.checkedInAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.checkedInBy)})` : 'Not checked in yet'}
+            ${v.expectedCheckoutAt ? ` &nbsp;|&nbsp; <b>Expected OUT:</b> ${new Date(v.expectedCheckoutAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}` : ''}
+          </div>
+          ${v.checkedOutAt ? `<div style="margin-top:4px"><b>Actual OUT:</b> ${new Date(v.checkedOutAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.checkedOutBy)})${v.checkoutType ? ` · <b>Type:</b> ${esc(v.checkoutType)}` : ''}</div>` : ''}
+          ${v.overstayReason ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff8eb;border:1px solid #f5d08a"><b>Overstay / Stay Reason:</b> ${esc(v.overstayReason)}</div>` : ''}
+          ${v.checkoutNote ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff;border:1px solid var(--border)"><b>Checkout Note:</b> ${esc(v.checkoutNote)}</div>` : ''}
+        </div>
+      `;
+
       openModal(`
-        <div class="modal-hd"><h2>📋 Visitor Pass Flow · ${esc(v.id)}</h2><button class="btn" onclick="closeModal()">✕</button></div>
+        <div class="modal-hd"><h2>${isP ? '📦 Parcel / Delivery Flow' : '📋 Visitor Pass Flow'} · ${esc(v.id)}</h2><button class="btn" onclick="closeModal()">✕</button></div>
         <div style="display:flex;flex-direction:column;gap:12px">
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${statusBadge(v.status)} ${visitorStayFlagsHtml(v)}</div>
-
-          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:12.5px">
-            <div><span style="color:var(--muted)">Visitor:</span><br><b>${esc(v.visitorName)}</b> (${esc(v.phone || '-')})</div>
-            <div><span style="color:var(--muted)">Company / City:</span><br><b>${esc(v.company || '-')}</b></div>
-            <div><span style="color:var(--muted)">To Meet:</span><br><b>${esc(v.hostName || 'Whole Dept')}</b> (${esc(v.department || '-')})</div>
-            <div><span style="color:var(--muted)">Factory / Vehicle:</span><br><b>${esc(v.factory || 'General')}</b> · ${esc(v.vehicleNo || 'No Vehicle')}</div>
-            <div style="grid-column:1/-1"><span style="color:var(--muted)">Purpose of Visit:</span><br><b>${esc(v.purpose || '-')}</b>${v.notes ? ` · Notes: ${esc(v.notes)}` : ''}</div>
-          </div>
-
-          <div style="background:#f4faf7;border:1px solid #cce3d6;border-radius:12px;padding:12px;font-size:12.5px">
-            <div style="font-weight:800;margin-bottom:6px">⏱ Time &amp; Stay Assessment</div>
-            <div><b>Expected Duration:</b> ${esc(v.expectedDurationLabel || 'Not specified')} &nbsp;|&nbsp; <b>Assessment:</b> ${esc(durationAssess)}</div>
-            <div style="margin-top:4px">
-              <b>Entry:</b> ${new Date(v.entryTime).toLocaleString([], {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}
-              ${v.approvedAt ? ` &nbsp;|&nbsp; <b>Approved:</b> ${new Date(v.approvedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.approvedBy)})` : ''}
-            </div>
-            <div style="margin-top:4px">
-              <b>Factory IN:</b> ${v.checkedInAt ? `${new Date(v.checkedInAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.checkedInBy)})` : 'Not checked in yet'}
-              ${v.expectedCheckoutAt ? ` &nbsp;|&nbsp; <b>Expected OUT:</b> ${new Date(v.expectedCheckoutAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}` : ''}
-            </div>
-            ${v.checkedOutAt ? `<div style="margin-top:4px"><b>Actual OUT:</b> ${new Date(v.checkedOutAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} (${esc(v.checkedOutBy)})${v.checkoutType ? ` · <b>Type:</b> ${esc(v.checkoutType)}` : ''}</div>` : ''}
-            ${v.overstayReason ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff8eb;border:1px solid #f5d08a"><b>Overstay / Stay Reason:</b> ${esc(v.overstayReason)}</div>` : ''}
-            ${v.checkoutNote ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff;border:1px solid var(--border)"><b>Checkout Note:</b> ${esc(v.checkoutNote)}</div>` : ''}
-          </div>
-
-          <div>
+          ${infoGridHtml}
+          ${timeCardHtml}
+          ${!isP ? `<div>
             <div style="font-weight:800;font-size:13px;margin-bottom:6px">🛡 Security Gate Check-In Layers</div>
             <div style="display:flex;flex-direction:column;gap:6px">${layersHtml}</div>
-          </div>
-
-          ${thumbs.length ? `<div><div style="font-weight:800;font-size:13px;margin-bottom:6px">📷 Photos</div><div class="thumb-row">${thumbs.map(u => mediaThumbHtml(u)).join('')}</div></div>` : ''}
-
+          </div>` : ''}
+          ${thumbs.length ? `<div><div style="font-weight:800;font-size:13px;margin-bottom:6px">📷 ${isP ? 'Parcel &amp; Bill Photos' : 'Photos'}</div><div class="thumb-row">${thumbs.map(u => mediaThumbHtml(u)).join('')}</div></div>` : ''}
           <div>
             <div style="font-weight:800;font-size:13px;margin-bottom:6px">📜 Complete Activity Timeline</div>
             <div style="display:flex;flex-direction:column;gap:6px;max-height:200px;overflow-y:auto">${timelineHtml}</div>
           </div>
-
           ${quickBtns.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border)">${quickBtns.join('')}</div>` : ''}
         </div>
       `);
@@ -1486,16 +1619,40 @@
       const activeStayAlerts = [];
       const seenVid = new Set();
       for (const n of (APP.notifications || [])) {
-        if (n.kind !== 'visitor_stay_check' || n.read || !n.targetId || seenVid.has(n.targetId)) continue;
+        if ((n.kind !== 'visitor_stay_check' && n.kind !== 'parcel_arrived') || n.read || !n.targetId || seenVid.has(n.targetId)) continue;
         const vis = (APP.visitors || []).find(v => v.id === n.targetId);
-        if (vis && vis.status === 'Checked In') {
+        if (!vis) continue;
+        const isActiveVisitor = vis.status === 'Checked In' && n.kind === 'visitor_stay_check';
+        const isActiveParcel = vis.status === 'At Gate' && (vis.entryType === 'parcel' || n.kind === 'parcel_arrived' || n.kind === 'visitor_stay_check');
+        if (isActiveVisitor || isActiveParcel) {
           seenVid.add(n.targetId);
-          activeStayAlerts.push({ n, vis });
+          activeStayAlerts.push({ n, vis, isParcel: isActiveParcel });
         }
       }
       if (!activeStayAlerts.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
       el.classList.remove('hidden');
-      el.innerHTML = activeStayAlerts.slice(0, 2).map(({ n, vis }) => `
+      el.innerHTML = activeStayAlerts.slice(0, 2).map(({ n, vis, isParcel }) => isParcel ? `
+        <div class="card" style="border-left:5px solid #0d9488;background:#f0fdfa;margin-bottom:8px;padding:12px 14px">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+            <div style="flex:1;min-width:220px">
+              <div style="font-weight:800;font-size:13.5px;color:#0f5c54">${esc(n.title)}</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(n.body)}</div>
+            </div>
+            <button type="button" class="btn" style="padding:5px 10px;font-size:12px" onclick="openVisitorDetailsModal('${esc(vis.id)}')">📋 Details</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
+            <input id="bannerReply-${esc(vis.id)}" class="input" style="flex:1;min-width:190px" placeholder="Reply note (e.g. Coming in 5 mins / Hand to Suresh)…">
+            <select id="bannerExt-${esc(vis.id)}" class="input" style="width:110px">
+              <option value="10">+10 min</option>
+              <option value="15" selected>+15 min</option>
+              <option value="30">+30 min</option>
+              <option value="60">+1 hour</option>
+            </select>
+            <button type="button" class="btn btn-soft" onclick="sendStayResponse('${esc(vis.id)}','still_inside',document.getElementById('bannerReply-${esc(vis.id)}').value,parseInt(document.getElementById('bannerExt-${esc(vis.id)}').value,10))">💬 Reply Note</button>
+            <button type="button" class="btn btn-primary" onclick="openParcelCollectModal('${esc(vis.id)}')">✓ Mark Collected</button>
+          </div>
+        </div>
+      ` : `
         <div class="card" style="border-left:5px solid #d97706;background:#fffaf0;margin-bottom:8px;padding:12px 14px">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
             <div style="flex:1;min-width:220px">
@@ -1524,56 +1681,131 @@
       const cust = document.getElementById('mvDurationCustom');
       if (cust && sel) cust.classList.toggle('hidden', sel.value !== 'custom');
     }
+    function setModalVisitorEntryType(mode) {
+      const isP = mode === 'parcel';
+      APP.modalEntryType = isP ? 'parcel' : 'visitor';
+      const bv = document.getElementById('mvTypeVisitor'), bp = document.getElementById('mvTypeParcel');
+      if (bv) { bv.className = 'btn ' + (isP ? '' : 'btn-primary'); }
+      if (bp) { bp.className = 'btn ' + (isP ? 'btn-primary' : ''); }
+      document.getElementById('mvParcelBox')?.classList.toggle('hidden', !isP);
+      document.getElementById('mvModalTitle').textContent = isP ? '📦 New Parcel / Food Delivery' : '🪪 New Visitor Pass';
+      document.getElementById('lblMvHost').textContent = isP ? 'Parcel For (Employee / Recipient — Notify Directly)' : 'Whom to Meet (blank notifies entire Dept)';
+      document.getElementById('lblMvName').textContent = isP ? 'Delivery Person / Rider (Optional)' : 'Visitor Full Name *';
+      document.getElementById('lblMvPhone').textContent = isP ? 'Rider Mobile (Optional)' : 'Mobile *';
+      document.getElementById('lblMvComp').textContent = isP ? 'Hotel / Courier / Sender' : 'Company';
+      document.getElementById('lblMvPurpose').textContent = isP ? 'Order / Package Remarks' : 'Purpose *';
+      document.getElementById('lblMvDuration').textContent = isP ? 'Pickup Reminder (If Uncollected)' : 'Expected Visit Duration *';
+      document.getElementById('lblMvPhotoA').textContent = isP ? 'Parcel / Food Packet Photos' : 'Visitor Selfie Photos';
+      document.getElementById('lblMvPhotoB').textContent = isP ? 'Bill / Slip / Rider Photos' : 'ID Card Photos';
+      document.getElementById('mvName').required = !isP;
+      document.getElementById('mvPhone').required = !isP;
+      document.getElementById('mvPurpose').required = !isP;
+      document.getElementById('mvParcelItem').required = isP;
+      document.getElementById('mvDuration').value = isP ? '15' : '60';
+      toggleModalDurationCustom();
+      document.getElementById('mvSubmitBtn').textContent = isP ? 'Log Parcel & Notify Recipient →' : 'Create Visitor Pass →';
+    }
+    function pickModalParcelPreset(cat, mins) {
+      const catEl = document.getElementById('mvParcelCat');
+      if (catEl) catEl.value = cat;
+      const durEl = document.getElementById('mvDuration');
+      if (durEl && mins !== undefined) { durEl.value = String(mins); toggleModalDurationCustom(); }
+      document.getElementById('mvParcelItem')?.focus();
+    }
     function openNewVisitorModal() {
       APP.modalPhotos = { a: [], b: [] };
+      APP.modalEntryType = 'visitor';
       openModal(`
-        <div class="modal-hd"><h2>🪪 New Visitor Pass</h2><button class="btn" onclick="closeModal()">✕</button></div>
+        <div class="modal-hd"><h2 id="mvModalTitle">🪪 New Visitor Pass</h2><button class="btn" onclick="closeModal()">✕</button></div>
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <button type="button" id="mvTypeVisitor" class="btn btn-primary" style="flex:1" onclick="setModalVisitorEntryType('visitor')">🪪 Visitor Visit</button>
+          <button type="button" id="mvTypeParcel" class="btn" style="flex:1" onclick="setModalVisitorEntryType('parcel')">📦 Parcel / Food Delivery</button>
+        </div>
         <form onsubmit="submitModalVisitor(event)" class="form-2">
           <div class="f-group"><label>Factory *</label><select id="mvFac" onchange="refreshModalHosts('mv')">${factoryOptsHtml()}</select></div>
           <div class="f-group"><label>Department *</label><select id="mvDept" onchange="refreshModalHosts('mv')">${deptOptsHtml()}</select></div>
-          <div class="f-group full"><label>Whom to Meet (blank notifies entire Dept)</label><select id="mvHost"></select></div>
-          <div class="f-group"><label>Visitor Full Name *</label><input id="mvName" required></div>
-          <div class="f-group"><label>Mobile *</label><input id="mvPhone" required></div>
-          <div class="f-group"><label>Company</label><input id="mvCompany"></div>
-          <div class="f-group"><label>Purpose *</label><input id="mvPurpose" required></div>
+          <div class="f-group full"><label id="lblMvHost">Whom to Meet (blank notifies entire Dept)</label><select id="mvHost"></select></div>
+          <div id="mvParcelBox" class="f-group full hidden" style="background:#f3faf8;border:1px solid #bce0d6;border-radius:10px;padding:10px">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+              <span style="font-size:11.5px;font-weight:800;color:#0f5c54">Quick Type:</span>
+              <button type="button" class="btn" style="padding:3px 8px;font-size:11.5px" onclick="pickModalParcelPreset('Food / Tiffin', 15)">🍔 Food / Vadapav</button>
+              <button type="button" class="btn" style="padding:3px 8px;font-size:11.5px" onclick="pickModalParcelPreset('Personal Parcel', 30)">📦 Courier / Box</button>
+              <button type="button" class="btn" style="padding:3px 8px;font-size:11.5px" onclick="pickModalParcelPreset('Courier / Document', 30)">📄 Documents</button>
+              <button type="button" class="btn" style="padding:3px 8px;font-size:11.5px" onclick="pickModalParcelPreset('Sample / Spare', 30)">🔧 Sample</button>
+            </div>
+            <div class="form-2">
+              <div class="f-group"><label>Parcel / Food / Item Name *</label><input id="mvParcelItem" placeholder="e.g. Vadapav (Hotel Sai), Amazon Box"></div>
+              <div class="f-group"><label>Category</label><select id="mvParcelCat"><option value="Food / Tiffin">Food / Tiffin</option><option value="Personal Parcel">Personal Parcel</option><option value="Courier / Document">Courier / Document</option><option value="Sample / Spare">Sample / Spare</option><option value="Other Delivery">Other Delivery</option></select></div>
+            </div>
+          </div>
+          <div class="f-group"><label id="lblMvName">Visitor Full Name *</label><input id="mvName" required></div>
+          <div class="f-group"><label id="lblMvPhone">Mobile *</label><input id="mvPhone" required></div>
+          <div class="f-group"><label id="lblMvComp">Company</label><input id="mvCompany"></div>
+          <div class="f-group"><label id="lblMvPurpose">Purpose *</label><input id="mvPurpose" required></div>
           <div class="f-group"><label>Vehicle No</label><input id="mvVeh"></div>
           <div class="f-group">
-            <label>Expected Visit Duration *</label>
+            <label id="lblMvDuration">Expected Visit Duration *</label>
             <div style="display:flex;gap:6px">
               <select id="mvDuration" onchange="toggleModalDurationCustom()">
+                <option value="15">15 Minutes (Quick / Food)</option>
                 <option value="30">30 Minutes (Half Hour)</option>
                 <option value="60" selected>1 Hour</option>
                 <option value="120">2 Hours</option>
                 <option value="180">3 Hours</option>
                 <option value="240">4 Hours</option>
                 <option value="480">Full Day (8 Hours)</option>
+                <option value="0">No Reminder</option>
                 <option value="custom">Custom (Minutes)</option>
               </select>
               <input id="mvDurationCustom" type="number" min="5" max="1440" value="45" class="hidden" style="width:95px" placeholder="Mins">
             </div>
           </div>
           <div class="f-group full"><label>Notes</label><input id="mvNotes"></div>
-          <div class="f-group"><label>Visitor Selfie Photos</label><div style="display:flex;gap:6px"><button type="button" class="btn" onclick="modalCapture('a', true)">📷 Cam</button><button type="button" class="btn" onclick="modalCapture('a', false)">📁 File</button></div><div class="thumb-row" id="modalThumbs-a"></div></div>
-          <div class="f-group"><label>ID Card Photos</label><div style="display:flex;gap:6px"><button type="button" class="btn" onclick="modalCapture('b', true)">📷 Cam</button><button type="button" class="btn" onclick="modalCapture('b', false)">📁 File</button></div><div class="thumb-row" id="modalThumbs-b"></div></div>
-          <div class="f-group full"><button type="submit" class="btn btn-primary btn-full">Create Visitor Pass →</button></div>
+          <div class="f-group"><label id="lblMvPhotoA">Visitor Selfie Photos</label><div style="display:flex;gap:6px"><button type="button" class="btn" onclick="modalCapture('a', true)">📷 Cam</button><button type="button" class="btn" onclick="modalCapture('a', false)">📁 File</button></div><div class="thumb-row" id="modalThumbs-a"></div></div>
+          <div class="f-group"><label id="lblMvPhotoB">ID Card Photos</label><div style="display:flex;gap:6px"><button type="button" class="btn" onclick="modalCapture('b', true)">📷 Cam</button><button type="button" class="btn" onclick="modalCapture('b', false)">📁 File</button></div><div class="thumb-row" id="modalThumbs-b"></div></div>
+          <div class="f-group full"><button type="submit" id="mvSubmitBtn" class="btn btn-primary btn-full">Create Visitor Pass →</button></div>
         </form>
       `);
       refreshModalHosts('mv');
     }
     async function submitModalVisitor(e) {
       e.preventDefault(); const hSel = document.getElementById('mvHost'), hOpt = hSel.options[hSel.selectedIndex];
+      const isP = APP.modalEntryType === 'parcel';
       const durSel = document.getElementById('mvDuration');
-      let expMins = 60, expLabel = '1 Hour';
+      let expMins = isP ? 15 : 60, expLabel = isP ? '15 Minutes' : '1 Hour';
       if (durSel?.value === 'custom') {
         expMins = Math.max(5, Math.min(1440, parseInt(document.getElementById('mvDurationCustom')?.value || '45', 10) || 45));
         expLabel = '';
+      } else if (durSel?.value === '0') {
+        expMins = 0; expLabel = 'No Reminder';
       } else if (durSel) {
         expMins = parseInt(durSel.value || '60', 10) || 60;
         expLabel = durSel.options[durSel.selectedIndex]?.textContent || '';
       }
       try {
-        await api('/api/visitors', { method: 'POST', body: JSON.stringify({ factory: document.getElementById('mvFac').value, department: document.getElementById('mvDept').value, hostUsername: hSel.value, hostName: hSel.value && hOpt ? hOpt.textContent.split(' (')[0] : '', visitorName: document.getElementById('mvName').value.trim(), phone: document.getElementById('mvPhone').value.trim(), company: document.getElementById('mvCompany').value.trim(), purpose: document.getElementById('mvPurpose').value.trim(), vehicleNo: document.getElementById('mvVeh').value.trim(), notes: document.getElementById('mvNotes').value.trim(), expectedDurationMinutes: expMins, expectedDurationLabel: expLabel, selfiePhotos: APP.modalPhotos.a, idCardPhotos: APP.modalPhotos.b }) });
-        closeModal(); showToast('Visitor pass created!'); await Promise.all([loadVisitors(), loadNotifs()]); renderCurrentView();
+        await api('/api/visitors', {
+          method: 'POST',
+          body: JSON.stringify({
+            entryType: isP ? 'parcel' : 'visitor',
+            parcelItem: isP ? (document.getElementById('mvParcelItem')?.value.trim() || '') : '',
+            parcelCategory: isP ? (document.getElementById('mvParcelCat')?.value || '') : '',
+            factory: document.getElementById('mvFac').value,
+            department: document.getElementById('mvDept').value,
+            hostUsername: hSel.value,
+            hostName: hSel.value && hOpt ? hOpt.textContent.split(' (')[0] : '',
+            visitorName: document.getElementById('mvName').value.trim(),
+            phone: document.getElementById('mvPhone').value.trim(),
+            company: document.getElementById('mvCompany').value.trim(),
+            purpose: document.getElementById('mvPurpose').value.trim(),
+            vehicleNo: document.getElementById('mvVeh').value.trim(),
+            notes: document.getElementById('mvNotes').value.trim(),
+            expectedDurationMinutes: expMins,
+            expectedDurationLabel: expLabel,
+            selfiePhotos: APP.modalPhotos.a,
+            idCardPhotos: APP.modalPhotos.b,
+          }),
+        });
+        closeModal(); showToast(isP ? 'Parcel logged & recipient notified!' : 'Visitor pass created!'); await Promise.all([loadVisitors(), loadNotifs()]); renderCurrentView();
       } catch (err) { showToast(err.message, true); }
     }
 
@@ -1681,9 +1913,11 @@
         const multi = g.items.length > 1;
         const isOpen = Boolean(APP.expandedNotifGroups[g.key]);
         const hasUnread = g.unreadCount > 0;
-        const stayVis = (n.kind === 'visitor_stay_check' && g.targetId && hasPerm('visitors', 'rw'))
-          ? (APP.visitors || []).find(v => v.id === g.targetId && v.status === 'Checked In')
+        const matchedVis = (g.targetId && hasPerm('visitors', 'rw'))
+          ? (APP.visitors || []).find(v => v.id === g.targetId)
           : null;
+        const stayVis = (n.kind === 'visitor_stay_check' && matchedVis && matchedVis.status === 'Checked In') ? matchedVis : null;
+        const parcelVis = ((n.kind === 'parcel_arrived' || n.kind === 'visitor_stay_check') && matchedVis && matchedVis.status === 'At Gate') ? matchedVis : null;
         const inlineReplyHtml = stayVis ? `
           <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#fffaf0;border:1px solid #f5d08a;display:flex;gap:6px;flex-wrap:wrap;align-items:center" onclick="event.stopPropagation()">
             <input id="inboxReply-${esc(stayVis.id)}" class="input" style="flex:1;min-width:180px" placeholder="Reply reason if still inside (e.g. Meeting pending)…">
@@ -1696,7 +1930,19 @@
             <button type="button" class="btn btn-primary" onclick="sendStayResponse('${esc(stayVis.id)}','still_inside',document.getElementById('inboxReply-${esc(stayVis.id)}').value,parseInt(document.getElementById('inboxExt-${esc(stayVis.id)}').value,10))">⏳ Still Inside</button>
             <button type="button" class="btn btn-amber" onclick="sendStayResponse('${esc(stayVis.id)}','left',document.getElementById('inboxReply-${esc(stayVis.id)}').value,30)">🚪 Left / Out</button>
           </div>
-        ` : '';
+        ` : (parcelVis ? `
+          <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#f0fdfa;border:1px solid #99e2d8;display:flex;gap:6px;flex-wrap:wrap;align-items:center" onclick="event.stopPropagation()">
+            <input id="inboxReply-${esc(parcelVis.id)}" class="input" style="flex:1;min-width:180px" placeholder="Pickup note (e.g. Coming in 5 mins / Send with peon)…">
+            <select id="inboxExt-${esc(parcelVis.id)}" class="input" style="width:105px">
+              <option value="10">+10 min</option>
+              <option value="15" selected>+15 min</option>
+              <option value="30">+30 min</option>
+              <option value="60">+1 hour</option>
+            </select>
+            <button type="button" class="btn btn-soft" onclick="sendStayResponse('${esc(parcelVis.id)}','still_inside',document.getElementById('inboxReply-${esc(parcelVis.id)}').value,parseInt(document.getElementById('inboxExt-${esc(parcelVis.id)}').value,10))">💬 Reply Note</button>
+            <button type="button" class="btn btn-primary" onclick="sendStayResponse('${esc(parcelVis.id)}','collected',document.getElementById('inboxReply-${esc(parcelVis.id)}').value,15)">✓ Collected</button>
+          </div>
+        ` : '');
         const trailBadge = multi ? `<span class="badge ${isOpen ? 'b-approved' : 'b-checkedin'}" style="margin-left:4px">${isOpen ? `▾ Hide ${g.items.length} trails` : `▸ ${g.items.length} trails`}</span>` : '';
         const subHtml = (multi && isOpen) ? `
           <div class="notif-sublist" onclick="event.stopPropagation()">
@@ -1743,7 +1989,7 @@
       document.getElementById('qhEnd').value = cfg.quiet_hours?.end || '07:00';
       document.getElementById('soundAdminSaveWrap').classList.toggle('hidden', APP.user?.role !== 'Administrator');
       const tones = [...BUILTIN_TONES, ...(APP.soundConfig?.custom_ringtones || []).map(t => ({ id: t.url, name: '🎵 ' + t.name }))];
-      const cats = [['visitor_entry', 'Visitor Entry (Gate Waiting Approval)'], ['visitor_status', 'Visitor Approved / Check-In / Check-Out'], ['visitor_stay_check', 'Visitor Stay / Overstay Follow-Up Alert'], ['material_entry', 'Material Gate Pass Entry / Returned'], ['material_overdue', 'Returnable Material Overdue Alert']];
+      const cats = [['visitor_entry', 'Visitor Entry (Gate Waiting Approval)'], ['parcel_arrived', 'Parcel / Food Delivery Arrived at Gate'], ['visitor_status', 'Visitor Approved / Check-In / Parcel Collected'], ['visitor_stay_check', 'Visitor Stay & Uncollected Parcel Reminder'], ['material_entry', 'Material Gate Pass Entry / Returned'], ['material_overdue', 'Returnable Material Overdue Alert']];
       document.getElementById('soundMatrixBody').innerHTML = cats.map(([k, label]) => {
         const c = cfg[k] || { enabled: true, silent: false, sound: 'chime' };
         return `<tr><td><input type="checkbox" ${c.enabled !== false ? 'checked' : ''} onchange="updateSoundCat('${k}','enabled',this.checked)"></td><td><b>${esc(label)}</b></td><td><select class="input" onchange="updateSoundCat('${k}','sound',this.value)">${tones.map(t => `<option value="${esc(t.id)}" ${c.sound === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></td><td><button type="button" class="btn" onclick="playToneById('${esc(c.sound || 'chime')}', true)">▶ Play</button></td><td><button type="button" class="btn ${c.silent ? 'btn-danger' : 'btn-soft'}" onclick="updateSoundCat('${k}','silent',${!c.silent})">${c.silent ? '🔇 Silent' : '🔔 Active'}</button></td></tr>`;
@@ -1761,7 +2007,7 @@
     function updateSoundCat(key, prop, val) { const c = Object.assign({ enabled: true, silent: false, sound: 'chime' }, effectiveSoundPrefs()[key] || {}); c[prop] = val; APP.userNotifPrefs[key] = c; saveSoundConfig(false); renderNotifications(); }
     async function requestDesktopAndSave() { if (document.getElementById('sndDesktopEnabled').checked && 'Notification' in window && Notification.permission === 'default') try { await Notification.requestPermission(); } catch (_) {} await saveSoundConfig(false); }
     async function saveSoundConfig(applyGlobal = false) {
-      const payload = { applyGlobal: Boolean(applyGlobal), scope: applyGlobal ? 'global' : 'user', enabled: document.getElementById('sndMasterEnabled').checked, desktop_notifications: document.getElementById('sndDesktopEnabled').checked, volume: parseFloat(document.getElementById('sndVolume').value || '0.9'), visitor_entry: APP.userNotifPrefs.visitor_entry || effectiveSoundPrefs().visitor_entry, visitor_status: APP.userNotifPrefs.visitor_status || effectiveSoundPrefs().visitor_status, visitor_stay_check: APP.userNotifPrefs.visitor_stay_check || effectiveSoundPrefs().visitor_stay_check, material_entry: APP.userNotifPrefs.material_entry || effectiveSoundPrefs().material_entry, material_overdue: APP.userNotifPrefs.material_overdue || effectiveSoundPrefs().material_overdue, quiet_hours: { enabled: document.getElementById('qhEnabled').checked, start: document.getElementById('qhStart').value || '22:00', end: document.getElementById('qhEnd').value || '07:00' } };
+      const payload = { applyGlobal: Boolean(applyGlobal), scope: applyGlobal ? 'global' : 'user', enabled: document.getElementById('sndMasterEnabled').checked, desktop_notifications: document.getElementById('sndDesktopEnabled').checked, volume: parseFloat(document.getElementById('sndVolume').value || '0.9'), visitor_entry: APP.userNotifPrefs.visitor_entry || effectiveSoundPrefs().visitor_entry, parcel_arrived: APP.userNotifPrefs.parcel_arrived || effectiveSoundPrefs().parcel_arrived, visitor_status: APP.userNotifPrefs.visitor_status || effectiveSoundPrefs().visitor_status, visitor_stay_check: APP.userNotifPrefs.visitor_stay_check || effectiveSoundPrefs().visitor_stay_check, material_entry: APP.userNotifPrefs.material_entry || effectiveSoundPrefs().material_entry, material_overdue: APP.userNotifPrefs.material_overdue || effectiveSoundPrefs().material_overdue, quiet_hours: { enabled: document.getElementById('qhEnabled').checked, start: document.getElementById('qhStart').value || '22:00', end: document.getElementById('qhEnd').value || '07:00' } };
       try { const res = await api('/api/notifications/sounds', { method: 'POST', body: JSON.stringify(payload) }); if (res.soundConfig) APP.soundConfig = res.soundConfig; if (res.userPrefs) APP.userNotifPrefs = res.userPrefs; showToast(applyGlobal ? 'Organization notification defaults saved!' : 'My sound preferences saved!'); } catch (err) { showToast(err.message, true); }
     }
     async function uploadCustomRingtone() {
@@ -1786,14 +2032,20 @@
       if (cat.enabled !== false) {
         showToast(`${ev.title}`); if (!cat.silent) playToneById(cat.sound || 'chime', false);
         if (effectiveSoundPrefs().desktop_notifications !== false && 'Notification' in window && Notification.permission === 'granted') {
+          const isParcel = (ev.kind === 'parcel_arrived' || ev.meta?.entry_type === 'parcel') && ev.targetId;
           const isStay = ev.kind === 'visitor_stay_check' && ev.targetId;
           const swOpts = {
             body: ev.body,
             tag: ev.targetId ? ('gp-' + ev.targetId) : undefined,
-            requireInteraction: isStay,
-            data: { targetView: ev.targetView || 'visitors', targetId: ev.targetId || '', kind: ev.kind || '' },
+            requireInteraction: Boolean(isStay || isParcel),
+            data: { targetView: ev.targetView || 'visitors', targetId: ev.targetId || '', kind: ev.kind || '', entryType: ev.meta?.entry_type || '' },
           };
-          if (isStay) {
+          if (isParcel) {
+            swOpts.actions = [
+              { action: 'still_inside', type: 'text', title: '💬 Reply (Coming / Note)', placeholder: 'e.g. Coming in 5 mins / Hand to Suresh' },
+              { action: 'mark_collected', title: '✓ Collected' },
+            ];
+          } else if (isStay) {
             swOpts.actions = [
               { action: 'still_inside', type: 'text', title: '⏳ Still Inside (Reply)', placeholder: 'Reason (e.g. Meeting pending)' },
               { action: 'mark_left', title: '🚪 Left / Out' },

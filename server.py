@@ -371,6 +371,7 @@ DEFAULT_SOUND_CONFIG = {
     "desktop_notifications": True,
     "volume": 0.9,
     "visitor_entry": {"enabled": True, "silent": False, "sound": "chime"},
+    "parcel_arrived": {"enabled": True, "silent": False, "sound": "double-ding"},
     "visitor_status": {"enabled": True, "silent": False, "sound": "gentle"},
     "visitor_stay_check": {"enabled": True, "silent": False, "sound": "double-ding"},
     "material_entry": {"enabled": True, "silent": False, "sound": "double-ding"},
@@ -951,27 +952,46 @@ def _serialize_visitor(row: dict, org_layers: list[dict] | None = None) -> dict:
     if row.get("selfie_photo") and row["selfie_photo"] not in selfies:
         selfies = [row["selfie_photo"], *selfies]
 
+    entry_type = str(row.get("entry_type") or "visitor").strip().lower()
+    if entry_type != "parcel":
+        entry_type = "visitor"
+    is_parcel = entry_type == "parcel"
+
     exp_mins = int(row.get("expected_duration_minutes") or 0)
     exp_label = str(row.get("expected_duration_label") or "").strip() or _format_duration_label(exp_mins)
     status = row.get("status", "Pending")
+    entry_dt = _parse_dt(row.get("entry_time"))
     in_dt = _parse_dt(row.get("checked_in_at"))
     out_dt = _parse_dt(row.get("checked_out_at"))
+    collected_dt = _parse_dt(row.get("parcel_collected_at"))
     exp_out_dt = _parse_dt(row.get("expected_checkout_at"))
     now = datetime.now(timezone.utc)
 
     actual_mins = None
-    if in_dt:
+    if is_parcel and entry_dt:
+        end_dt = collected_dt or out_dt or now
+        actual_mins = max(0, int((end_dt - entry_dt).total_seconds() // 60))
+    elif in_dt:
         end_dt = out_dt or now
         actual_mins = max(0, int((end_dt - in_dt).total_seconds() // 60))
 
     variance_mins = (actual_mins - exp_mins) if (exp_mins > 0 and actual_mins is not None) else None
-    is_overstay = bool(status == "Checked In" and exp_mins > 0 and exp_out_dt and now > exp_out_dt)
-
-    applicable_layers, gate_checkins, pending_layers = _compute_visitor_gate_progress(row, org_layers)
+    if is_parcel:
+        is_overstay = bool(status == "At Gate" and exp_mins > 0 and exp_out_dt and now > exp_out_dt)
+        applicable_layers, gate_checkins, pending_layers = [], [], []
+    else:
+        is_overstay = bool(status == "Checked In" and exp_mins > 0 and exp_out_dt and now > exp_out_dt)
+        applicable_layers, gate_checkins, pending_layers = _compute_visitor_gate_progress(row, org_layers)
 
     return {
         "id": row["id"],
         "orgId": row.get("org_id", DEFAULT_ORG_ID),
+        "entryType": entry_type,
+        "parcelItem": str(row.get("parcel_item") or "").strip(),
+        "parcelCategory": str(row.get("parcel_category") or "").strip(),
+        "parcelCollectedBy": str(row.get("parcel_collected_by") or "").strip(),
+        "parcelCollectedAt": _iso(row.get("parcel_collected_at")),
+        "parcelCollectionNote": str(row.get("parcel_collection_note") or "").strip(),
         "visitorName": row["visitor_name"],
         "company": row.get("company", ""),
         "phone": row.get("phone", ""),
@@ -1140,14 +1160,14 @@ def process_returnable_gatepass_reminders(conn) -> int:
 
 
 def process_visitor_stay_reminders(conn) -> int:
-    """Emit recurring stay-check alerts to Host & Security when visitor expected duration elapses without checkout."""
+    """Emit recurring stay-check alerts for visitors & uncollected parcel pickup reminders."""
     sent = 0
     now = datetime.now(timezone.utc)
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT * FROM visitor_passes
-            WHERE status = 'Checked In'
+            WHERE status IN ('Checked In', 'At Gate')
               AND expected_duration_minutes > 0
               AND next_followup_at IS NOT NULL
               AND next_followup_at <= NOW()
@@ -1173,21 +1193,33 @@ def process_visitor_stay_reminders(conn) -> int:
                 continue
 
             vid = row["id"]
-            in_dt = _parse_dt(row.get("checked_in_at")) or _parse_dt(row.get("entry_time")) or now
+            is_parcel = str(row.get("entry_type") or "visitor").strip().lower() == "parcel" or row.get("status") == "At Gate"
+            ref_dt = _parse_dt(row.get("entry_time")) if is_parcel else (_parse_dt(row.get("checked_in_at")) or _parse_dt(row.get("entry_time")))
+            in_dt = ref_dt or now
             elapsed_mins = max(1, int((now - in_dt).total_seconds() // 60))
             exp_mins = int(row.get("expected_duration_minutes") or 60)
             exp_label = str(row.get("expected_duration_label") or "").strip() or _format_duration_label(exp_mins)
             new_cnt = int(row.get("reminder_count") or 0) + 1
             next_at = now + timedelta(minutes=rep_mins)
             updates = list(row.get("stay_updates") or [])
-            updates.append(
-                {
-                    "ts": now.isoformat(),
-                    "actor": "System",
-                    "action": "reminder_sent",
-                    "note": f"Stay check #{new_cnt} sent ({_format_duration_label(elapsed_mins)} elapsed vs expected {exp_label})",
-                }
-            )
+            if is_parcel:
+                updates.append(
+                    {
+                        "ts": now.isoformat(),
+                        "actor": "System",
+                        "action": "parcel_reminder_sent",
+                        "note": f"Parcel pickup reminder #{new_cnt} sent ({_format_duration_label(elapsed_mins)} waiting at Gate)",
+                    }
+                )
+            else:
+                updates.append(
+                    {
+                        "ts": now.isoformat(),
+                        "actor": "System",
+                        "action": "reminder_sent",
+                        "note": f"Stay check #{new_cnt} sent ({_format_duration_label(elapsed_mins)} elapsed vs expected {exp_label})",
+                    }
+                )
             cur.execute(
                 """
                 UPDATE visitor_passes
@@ -1205,30 +1237,55 @@ def process_visitor_stay_reminders(conn) -> int:
                 include_security=True,
                 fallback_admin_if_no_security=True,
             )
-            who_label = row.get("host_name") or row.get("host_username") or row.get("department") or "Host"
-            emit_notification(
-                conn,
-                org_id=oid,
-                kind="visitor_stay_check",
-                level="warning",
-                title=f"⏱ Stay Check #{new_cnt}: {row['visitor_name']} ({vid}) — Still Inside or Left?",
-                body=f"Expected {exp_label} completed ({_format_duration_label(elapsed_mins)} inside with {who_label}). Reply with reason if still in meeting, or mark Left / Check Out.",
-                factory=row.get("factory") or "",
-                target_department=tgt_dept,
-                target_usernames=targets,
-                dept_broadcast=dept_bcast,
-                target_view="visitors",
-                target_id=vid,
-                meta={
+            who_label = row.get("host_name") or row.get("host_username") or row.get("department") or "Team"
+            if is_parcel:
+                p_item = str(row.get("parcel_item") or row.get("visitor_name") or "Parcel").strip()
+                p_cat = str(row.get("parcel_category") or "").strip()
+                cat_txt = f" [{p_cat}]" if p_cat else ""
+                vendor_txt = f" from {row['company']}" if row.get("company") else ""
+                gate_txt = f"{row['factory']} Security Gate" if row.get("factory") else "Security Gate"
+                title = f"📦 Parcel Waiting #{new_cnt} ({who_label}): {p_item} ({vid})"
+                body = f"Your{cat_txt} parcel \"{p_item}\"{vendor_txt} has been waiting at {gate_txt} for {_format_duration_label(elapsed_mins)}. Please collect it or reply with instructions."
+                meta = {
                     "visitor_id": vid,
                     "visitor_name": row["visitor_name"],
+                    "entry_type": "parcel",
+                    "parcel_item": p_item,
+                    "parcel_category": p_cat,
+                    "step": "ParcelReminder",
+                    "reminder_count": new_cnt,
+                    "elapsed_minutes": elapsed_mins,
+                    "allow_direct_reply": True,
+                    "actions": ["still_inside", "collected"],
+                }
+            else:
+                title = f"⏱ Stay Check #{new_cnt}: {row['visitor_name']} ({vid}) — Still Inside or Left?"
+                body = f"Expected {exp_label} completed ({_format_duration_label(elapsed_mins)} inside with {who_label}). Reply with reason if still in meeting, or mark Left / Check Out."
+                meta = {
+                    "visitor_id": vid,
+                    "visitor_name": row["visitor_name"],
+                    "entry_type": "visitor",
                     "step": "StayCheck",
                     "reminder_count": new_cnt,
                     "elapsed_minutes": elapsed_mins,
                     "expected_minutes": exp_mins,
                     "allow_direct_reply": True,
                     "actions": ["still_inside", "mark_left"],
-                },
+                }
+            emit_notification(
+                conn,
+                org_id=oid,
+                kind="visitor_stay_check",
+                level="warning",
+                title=title,
+                body=body,
+                factory=row.get("factory") or "",
+                target_department=tgt_dept,
+                target_usernames=targets,
+                dept_broadcast=dept_bcast,
+                target_view="visitors",
+                target_id=vid,
+                meta=meta,
             )
             _bump_rev(oid, "visitorRev")
             sent += 1
@@ -2364,9 +2421,31 @@ def api_serve_gate_media(org_id, filename):
 # Visitor Pass Lifecycle API (Tenant-Scoped 4-Step Workflow)
 # ---------------------------------------------------------------------------
 def _create_visitor_pass(conn, org_id: str, data: dict, actor_label: str):
+    entry_type = str(data.get("entryType") or data.get("entry_type") or "visitor").strip().lower()
+    if entry_type != "parcel":
+        entry_type = "visitor"
+    is_parcel = entry_type == "parcel"
+
+    parcel_item = str(data.get("parcelItem") or data.get("parcel_item") or "").strip()
+    parcel_category = str(data.get("parcelCategory") or data.get("parcel_category") or "").strip()
+    company_val = str(data.get("company") or "").strip()
     visitor_name = str(data.get("visitorName") or data.get("visitor_name") or "").strip()
-    if not visitor_name:
-        return None, ("Visitor name is required", 400)
+
+    if is_parcel:
+        if not parcel_item:
+            parcel_item = str(data.get("purpose") or "").strip()
+        if not parcel_item:
+            return None, ("Parcel / item name is required", 400)
+        if not parcel_category:
+            parcel_category = "Food / Tiffin" if any(k in parcel_item.lower() for k in ("food", "vadapav", "tiffin", "lunch", "dinner", "tea", "coffee", "hotel", "swiggy", "zomato", "snack", "meal")) else "Parcel / Delivery"
+        if not visitor_name:
+            visitor_name = company_val or "Delivery Rider"
+        purpose_val = str(data.get("purpose") or "").strip() or f"Parcel Drop: {parcel_item}"
+    else:
+        if not visitor_name:
+            return None, ("Visitor name is required", 400)
+        purpose_val = str(data.get("purpose") or "").strip()
+
     factory = str(data.get("factory") or "").strip()
     department = str(data.get("department") or data.get("dept") or "").strip()
     host_username = str(data.get("hostUsername") or data.get("host_username") or "").strip()
@@ -2375,10 +2454,11 @@ def _create_visitor_pass(conn, org_id: str, data: dict, actor_label: str):
     raw_dur = data.get("expectedDurationMinutes")
     if raw_dur is None:
         raw_dur = data.get("expected_duration_minutes")
+    default_mins = 15 if is_parcel else 60
     try:
-        exp_mins = 60 if raw_dur is None or str(raw_dur).strip() == "" else max(0, min(1440, int(raw_dur)))
+        exp_mins = default_mins if raw_dur is None or str(raw_dur).strip() == "" else max(0, min(1440, int(raw_dur)))
     except (ValueError, TypeError):
-        exp_mins = 60
+        exp_mins = default_mins
     exp_label = str(data.get("expectedDurationLabel") or data.get("expected_duration_label") or "").strip() or _format_duration_label(exp_mins)
 
     users = _get_org_state(conn, org_id, "manual_users", []) or []
@@ -2399,12 +2479,21 @@ def _create_visitor_pass(conn, org_id: str, data: dict, actor_label: str):
 
     vid = _next_human_id(conn, org_id, "VP", "visitor_passes")
     now = datetime.now(timezone.utc)
+    init_status = "At Gate" if is_parcel else "Pending"
+    exp_out = (now + timedelta(minutes=exp_mins)) if (is_parcel and exp_mins > 0) else None
+    next_followup = exp_out
+
+    if is_parcel:
+        init_note = f"Parcel arrived at gate: {parcel_item}" + (f" ({parcel_category})" if parcel_category else "") + (f" · Pickup alert in {exp_label}" if exp_label else "")
+    else:
+        init_note = f"Pass requested" + (f" · Expected duration: {exp_label}" if exp_label else "")
+
     init_updates = [
         {
             "ts": now.isoformat(),
             "actor": actor_label,
-            "action": "created",
-            "note": f"Pass requested" + (f" · Expected duration: {exp_label}" if exp_label else ""),
+            "action": "parcel_created" if is_parcel else "created",
+            "note": init_note,
         }
     ]
     with conn.cursor() as cur:
@@ -2415,14 +2504,18 @@ def _create_visitor_pass(conn, org_id: str, data: dict, actor_label: str):
                 factory, department, host_username, host_name,
                 id_card_photo, id_card_photos, selfie_photo, selfie_photos,
                 status, entry_time, notes,
-                expected_duration_minutes, expected_duration_label, stay_updates, gate_checkins,
+                expected_duration_minutes, expected_duration_label, expected_checkout_at, next_followup_at,
+                stay_updates, gate_checkins,
+                entry_type, parcel_item, parcel_category,
                 created_by
             ) VALUES (
                 %s, %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s,
                 %s, %s::jsonb, %s, %s::jsonb,
-                'Pending', %s, %s,
-                %s, %s, %s::jsonb, '[]'::jsonb,
+                %s, %s, %s,
+                %s, %s, %s, %s,
+                %s::jsonb, '[]'::jsonb,
+                %s, %s, %s,
                 %s
             )
             RETURNING *
@@ -2431,10 +2524,10 @@ def _create_visitor_pass(conn, org_id: str, data: dict, actor_label: str):
                 vid,
                 org_id,
                 visitor_name,
-                str(data.get("company") or "").strip(),
+                company_val,
                 str(data.get("phone") or "").strip(),
                 str(data.get("address") or "").strip(),
-                str(data.get("purpose") or "").strip(),
+                purpose_val,
                 str(data.get("vehicleNo") or data.get("vehicle_no") or "").strip(),
                 factory,
                 department,
@@ -2444,11 +2537,17 @@ def _create_visitor_pass(conn, org_id: str, data: dict, actor_label: str):
                 json.dumps(id_photos),
                 selfie_photo,
                 json.dumps(selfie_photos),
+                init_status,
                 now,
                 str(data.get("notes") or "").strip(),
                 exp_mins,
                 exp_label,
+                exp_out,
+                next_followup,
                 json.dumps(init_updates),
+                entry_type,
+                parcel_item,
+                parcel_category,
                 actor_label,
             ),
         )
@@ -2462,23 +2561,54 @@ def _create_visitor_pass(conn, org_id: str, data: dict, actor_label: str):
         include_security=False,
         fallback_admin_if_no_security=(not host_username and not department),
     )
-    who_label = host_name or host_username or (f"{department} Dept" if department else "Reception")
-    dur_txt = f" · Duration: {exp_label}" if exp_label else ""
-    emit_notification(
-        conn,
-        org_id=org_id,
-        kind="visitor_entry",
-        level="info",
-        title=f"Visitor Waiting at Gate: {visitor_name} ({vid})",
-        body=f"From {row['company'] or 'Individual'} · To meet {who_label} · Purpose: {row['purpose'] or 'Visit'}{dur_txt} — Please Approve or Reject.",
-        factory=factory,
-        target_department=tgt_dept,
-        target_usernames=targets,
-        dept_broadcast=dept_bcast,
-        target_view="visitors",
-        target_id=vid,
-        meta={"visitor_id": vid, "step": "Pending", "host_username": host_username, "expected_duration_minutes": exp_mins},
-    )
+    who_label = host_name or host_username or (f"{department} Dept" if department else "Team")
+    if is_parcel:
+        cat_txt = f"[{parcel_category}] " if parcel_category else ""
+        from_txt = f" from {company_val}" if company_val else ""
+        rider_txt = f" (Rider: {visitor_name})" if visitor_name and visitor_name not in (company_val, "Delivery Rider") else ""
+        gate_txt = f"{factory} Security Gate" if factory else "Main Security Gate"
+        note_txt = f" · Note: {row['notes']}" if row.get("notes") else ""
+        emit_notification(
+            conn,
+            org_id=org_id,
+            kind="parcel_arrived",
+            level="info",
+            title=f"📦 Parcel Arrived for {who_label}: {parcel_item} ({vid})",
+            body=f"Your {cat_txt}parcel \"{parcel_item}\"{from_txt}{rider_txt} has arrived at {gate_txt}{note_txt}. Please collect it!",
+            factory=factory,
+            target_department=tgt_dept,
+            target_usernames=targets,
+            dept_broadcast=dept_bcast,
+            target_view="visitors",
+            target_id=vid,
+            meta={
+                "visitor_id": vid,
+                "entry_type": "parcel",
+                "parcel_item": parcel_item,
+                "parcel_category": parcel_category,
+                "step": "At Gate",
+                "host_username": host_username,
+                "allow_direct_reply": True,
+                "actions": ["still_inside", "collected"],
+            },
+        )
+    else:
+        dur_txt = f" · Duration: {exp_label}" if exp_label else ""
+        emit_notification(
+            conn,
+            org_id=org_id,
+            kind="visitor_entry",
+            level="info",
+            title=f"Visitor Waiting at Gate: {visitor_name} ({vid})",
+            body=f"From {row['company'] or 'Individual'} · To meet {who_label} · Purpose: {row['purpose'] or 'Visit'}{dur_txt} — Please Approve or Reject.",
+            factory=factory,
+            target_department=tgt_dept,
+            target_usernames=targets,
+            dept_broadcast=dept_bcast,
+            target_view="visitors",
+            target_id=vid,
+            meta={"visitor_id": vid, "entry_type": "visitor", "step": "Pending", "host_username": host_username, "expected_duration_minutes": exp_mins},
+        )
     _bump_rev(org_id, "visitorRev")
     org_layers = _get_org_security_layers(conn, org_id)
     return _serialize_visitor(row, org_layers), None
@@ -2589,8 +2719,8 @@ def api_visitor_decision(conn, org, user, vid):
             return jsonify({"error": "Visitor pass not found"}), 404
         if not _user_can_act_on_visitor(user, v_row):
             return jsonify({"error": "Only host user, department member, or Security/Admin can approve this visitor"}), 403
-        if v_row["status"] in ("Checked In", "Checked Out"):
-            return jsonify({"error": f"Visitor already {v_row['status']}"}), 409
+        if v_row["status"] in ("Checked In", "Checked Out", "Collected", "At Gate"):
+            return jsonify({"error": f"Pass status is already {v_row['status']}"}), 409
 
         actor_name = user.get("full_name") or user["username"]
         updates = list(v_row.get("stay_updates") or [])
@@ -2651,12 +2781,14 @@ def api_visitor_decision(conn, org, user, vid):
 def _perform_visitor_checkin(conn, oid: str, v_row: dict, actor_name: str, actor_username: str, note: str = "", layer_id: str = ""):
     vid = v_row["id"]
     org_layers = _get_org_security_layers(conn, oid)
+    if v_row["status"] == "At Gate":
+        return None, ("Parcel drop-offs wait at Gate — use Mark Collected when handed over", 400)
     if v_row["status"] == "Pending":
         return None, ("Visitor must be Approved first before Check In", 400)
     if v_row["status"] == "Rejected":
         return None, ("Cannot Check In a Rejected visitor", 400)
-    if v_row["status"] == "Checked Out":
-        return None, ("Visitor has already Checked Out", 409)
+    if v_row["status"] in ("Checked Out", "Collected"):
+        return None, (f"Entry is already {v_row['status']}", 409)
     if v_row["status"] == "Checked In":
         return {"visitor": _serialize_visitor(v_row, org_layers), "completedLayer": None, "nextLayer": None}, None
 
@@ -2888,16 +3020,118 @@ def _perform_visitor_checkout(conn, oid: str, v_row: dict, actor_name: str, acto
     return _serialize_visitor(updated, org_layers), None
 
 
+def _perform_parcel_collect(conn, oid: str, v_row: dict, actor_name: str, actor_username: str, collected_by: str = "", note: str = ""):
+    vid = v_row["id"]
+    org_layers = _get_org_security_layers(conn, oid)
+    if v_row["status"] == "Rejected":
+        return None, ("Cannot mark a Rejected entry as Collected", 400)
+    if v_row["status"] in ("Collected", "Checked Out"):
+        return _serialize_visitor(v_row, org_layers), None
+
+    now = datetime.now(timezone.utc)
+    final_collector = str(collected_by or "").strip() or actor_name
+    clean_note = str(note or "").strip()
+    updates = list(v_row.get("stay_updates") or [])
+    p_item = str(v_row.get("parcel_item") or v_row.get("visitor_name") or "Parcel").strip()
+    updates.append(
+        {
+            "ts": now.isoformat(),
+            "actor": actor_name,
+            "action": "parcel_collected",
+            "collectedBy": final_collector,
+            "reason": clean_note,
+            "note": f"Parcel collected by {final_collector}" + (f" (Recorded by {actor_name})" if final_collector != actor_name else "") + (f" · {clean_note}" if clean_note else ""),
+        }
+    )
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE visitor_passes
+               SET status='Collected',
+                   parcel_collected_by=%s,
+                   parcel_collected_at=NOW(),
+                   parcel_collection_note=%s,
+                   checked_out_by=%s,
+                   checked_out_at=NOW(),
+                   next_followup_at=NULL,
+                   checkout_type='Parcel Collected',
+                   checkout_note=%s,
+                   stay_updates=%s::jsonb,
+                   updated_at=NOW()
+             WHERE id=%s AND org_id=%s
+            RETURNING *
+            """,
+            (final_collector, clean_note, actor_name, clean_note, json.dumps(updates[-50:]), vid, oid),
+        )
+        updated = cur.fetchone()
+
+    _mark_visitor_stay_notifs_read(conn, oid, vid, actor_username or actor_name)
+    users = _get_org_state(conn, oid, "manual_users", []) or []
+    targets, tgt_dept, dept_bcast = resolve_notification_targets(
+        users,
+        target_username=updated.get("host_username") or "",
+        target_department=updated.get("department") or "",
+        factory=updated.get("factory", ""),
+        include_security=True,
+        fallback_admin_if_no_security=False,
+    )
+    emit_notification(
+        conn,
+        org_id=oid,
+        kind="visitor_status",
+        level="success",
+        title=f"✅ Parcel Collected: {p_item} ({vid})",
+        body=f"Collected by {final_collector} · Recorded by {actor_name}" + (f" · Note: {clean_note}" if clean_note else ""),
+        factory=updated.get("factory", ""),
+        target_department=tgt_dept,
+        target_usernames=targets,
+        dept_broadcast=dept_bcast,
+        target_view="visitors",
+        target_id=vid,
+        meta={"visitor_id": vid, "entry_type": "parcel", "step": "Collected", "collectedBy": final_collector},
+    )
+    _audit(conn, oid, actor_username or actor_name, "parcel_collect", f"Parcel {vid} collected by {final_collector}")
+    _bump_rev(oid, "visitorRev", "notifRev")
+    return _serialize_visitor(updated, org_layers), None
+
+
 def _mark_visitor_stay_notifs_read(conn, oid: str, vid: str, username: str) -> None:
     uname_cf = username.casefold()
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, read_by FROM notification_events WHERE org_id=%s AND target_id=%s AND kind='visitor_stay_check'",
+            "SELECT id, read_by FROM notification_events WHERE org_id=%s AND target_id=%s AND kind IN ('visitor_stay_check', 'parcel_arrived')",
             (oid, vid),
         )
         for nrow in (cur.fetchall() or []):
             rb = list(dict.fromkeys([*(nrow.get("read_by") or []), uname_cf]))
             cur.execute("UPDATE notification_events SET read_by=%s::jsonb WHERE id=%s AND org_id=%s", (json.dumps(rb), nrow["id"], oid))
+
+
+@app.post("/api/visitors/<vid>/parcel-collect")
+@auth_required("visitors", "rw")
+def api_visitor_parcel_collect(conn, org, user, vid):
+    oid = org["id"]
+    data = request.get_json(silent=True) or {}
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM visitor_passes WHERE id=%s AND org_id=%s", (vid, oid))
+        v_row = cur.fetchone()
+    if not v_row:
+        return jsonify({"error": "Visitor / parcel entry not found"}), 404
+    if not _user_can_act_on_visitor(user, v_row):
+        return jsonify({"error": "Not authorized to update this parcel"}), 403
+    actor_name = user.get("full_name") or user["username"]
+    vis, err = _perform_parcel_collect(
+        conn,
+        oid,
+        v_row,
+        actor_name,
+        user["username"],
+        collected_by=str(data.get("collectedBy") or data.get("collected_by") or "").strip(),
+        note=str(data.get("note") or data.get("reason") or "").strip(),
+    )
+    if err:
+        return jsonify({"error": err[0]}), err[1]
+    return jsonify({"visitor": vis, "action": "collected"})
 
 
 @app.post("/api/visitors/<vid>/checkin")
@@ -2978,6 +3212,82 @@ def api_visitor_stay_response(conn, org, user, vid):
         return jsonify({"error": "Not authorized to update this visitor"}), 403
 
     actor_name = user.get("full_name") or user["username"]
+    is_parcel = str(v_row.get("entry_type") or "visitor").strip().lower() == "parcel" or v_row["status"] == "At Gate"
+
+    if is_parcel:
+        if action in ("collected", "collect", "left", "checkout"):
+            vis, err = _perform_parcel_collect(
+                conn,
+                oid,
+                v_row,
+                actor_name,
+                user["username"],
+                collected_by=str(data.get("collectedBy") or "").strip() or actor_name,
+                note=reason or "Collected / confirmed via alert",
+            )
+            if err:
+                return jsonify({"error": err[0]}), err[1]
+            return jsonify({"visitor": vis, "action": "collected"})
+        if v_row["status"] != "At Gate":
+            return jsonify({"error": f"Parcel status is '{v_row['status']}', already completed"}), 409
+
+        final_reason = reason or "Will collect shortly"
+        now = datetime.now(timezone.utc)
+        next_at = now + timedelta(minutes=extend_mins)
+        updates = list(v_row.get("stay_updates") or [])
+        updates.append(
+            {
+                "ts": now.isoformat(),
+                "actor": actor_name,
+                "action": "parcel_reply",
+                "reason": final_reason,
+                "extendMinutes": extend_mins,
+                "note": f"Pickup reply by {actor_name} (+{extend_mins}m): {final_reason}",
+            }
+        )
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE visitor_passes
+                   SET overstay_reason=%s, next_followup_at=%s, stay_updates=%s::jsonb, updated_at=NOW()
+                 WHERE id=%s AND org_id=%s
+                RETURNING *
+                """,
+                (final_reason, next_at, json.dumps(updates[-50:]), vid, oid),
+            )
+            updated = cur.fetchone()
+
+        _mark_visitor_stay_notifs_read(conn, oid, vid, user["username"])
+        users = _get_org_state(conn, oid, "manual_users", []) or []
+        org_layers = _get_org_security_layers(conn, oid)
+        targets, tgt_dept, dept_bcast = resolve_notification_targets(
+            users,
+            target_username=updated.get("host_username") or "",
+            target_department=updated.get("department") or "",
+            factory=updated.get("factory") or "",
+            include_security=True,
+            fallback_admin_if_no_security=False,
+        )
+        p_item = str(updated.get("parcel_item") or updated["visitor_name"] or "Parcel").strip()
+        emit_notification(
+            conn,
+            org_id=oid,
+            kind="visitor_status",
+            level="info",
+            title=f"💬 Parcel Reply ({actor_name}): {p_item} ({vid})",
+            body=f"Pickup instruction (+{extend_mins}m): {final_reason}",
+            factory=updated.get("factory") or "",
+            target_department=tgt_dept,
+            target_usernames=targets,
+            dept_broadcast=dept_bcast,
+            target_view="visitors",
+            target_id=vid,
+            meta={"visitor_id": vid, "entry_type": "parcel", "step": "ParcelReply", "reason": final_reason, "extendMinutes": extend_mins},
+        )
+        _audit(conn, oid, user["username"], "parcel_reply", f"{vid} +{extend_mins}m: {final_reason}")
+        _bump_rev(oid, "visitorRev", "notifRev")
+        return jsonify({"visitor": _serialize_visitor(updated, org_layers), "action": "parcel_replied"})
+
     if action in ("left", "checkout", "early_leave"):
         vis, err = _perform_visitor_checkout(
             conn,
@@ -3126,6 +3436,19 @@ def api_public_visitor_kiosk_action(vid):
             v_row = cur.fetchone()
         if not v_row:
             return jsonify({"error": "Visitor pass not found"}), 404
+        if v_row["status"] == "At Gate" or action in ("collect", "collected"):
+            vis, act_err = _perform_parcel_collect(
+                conn,
+                oid,
+                v_row,
+                "Gate Kiosk",
+                "Gate Kiosk",
+                collected_by=str(data.get("collectedBy") or "").strip() or (v_row.get("host_name") or "Recipient"),
+                note=str(data.get("note") or "Collected at Gate Kiosk").strip(),
+            )
+            if act_err:
+                return jsonify({"error": act_err[0]}), act_err[1]
+            return jsonify({"visitor": vis})
         if v_row["status"] in ("Pending", "Rejected"):
             return jsonify({"error": "Host approval is required first before gate check-in / check-out"}), 400
         if action == "checkin" and v_row["status"] == "Approved":
@@ -3706,7 +4029,7 @@ def api_notif_sounds(conn, org, user):
 
     data = request.get_json(silent=True) or {}
     scope = str(data.get("scope") or ("global" if user["role"] == "Administrator" and data.get("applyGlobal") else "user"))
-    allowed_keys = ("enabled", "desktop_notifications", "volume", "visitor_entry", "visitor_status", "visitor_stay_check", "material_entry", "material_overdue", "quiet_hours")
+    allowed_keys = ("enabled", "desktop_notifications", "volume", "visitor_entry", "parcel_arrived", "visitor_status", "visitor_stay_check", "material_entry", "material_overdue", "quiet_hours")
     if scope == "global" and user["role"] == "Administrator":
         raw_cur = _get_org_state(conn, oid, "sound_config", dict(DEFAULT_SOUND_CONFIG)) or {}
         cur_cfg = {**DEFAULT_SOUND_CONFIG, **raw_cur}
@@ -3884,11 +4207,14 @@ def _prepare_export_bundle(
         if factory:
             v_items = [v for v in v_items if not v["factory"] or v["factory"].casefold() == factory.casefold()]
         if status_filter and status_filter != "all":
-            v_items = [v for v in v_items if v["status"].casefold() == status_filter.casefold()]
+            if status_filter.upper() == "PARCELS":
+                v_items = [v for v in v_items if v.get("entryType") == "parcel"]
+            else:
+                v_items = [v for v in v_items if v["status"].casefold() == status_filter.casefold()]
         if q_low:
             v_items = [
                 v for v in v_items
-                if q_low in f"{v['id']} {v['visitorName']} {v['phone']} {v['company']} {v['hostName']} {v['department']}".lower()
+                if q_low in f"{v['id']} {v['visitorName']} {v['phone']} {v['company']} {v['hostName']} {v['department']} {v.get('parcelItem','')} {v.get('parcelCategory','')}".lower()
             ]
 
         v_rows = []
@@ -3906,6 +4232,11 @@ def _prepare_export_bundle(
             checkout_info = v.get("checkoutType") or ""
             if v.get("checkoutNote"):
                 checkout_info = f"{checkout_info}: {v['checkoutNote']}" if checkout_info else v["checkoutNote"]
+            parcel_summary = ""
+            if v.get("entryType") == "parcel":
+                parcel_summary = f"{v.get('parcelItem') or ''}" + (f" [{v['parcelCategory']}]" if v.get("parcelCategory") else "")
+                if v.get("parcelCollectedBy"):
+                    parcel_summary += f" -> Collected by {v['parcelCollectedBy']} ({v.get('parcelCollectedAt') or ''})"
             v_rows.append(
                 {
                     "cells": [
@@ -3932,6 +4263,8 @@ def _prepare_export_bundle(
                         gate_steps_txt,
                         v.get("overstayReason") or "",
                         checkout_info,
+                        "Parcel" if v.get("entryType") == "parcel" else "Visitor",
+                        parcel_summary,
                     ],
                     "images": row_imgs,
                 }
@@ -3945,8 +4278,9 @@ def _prepare_export_bundle(
                     "Checked In By / Time", "Checked Out By / Time",
                     "Selfie Photo", "ID Card Photo", "Photo/Doc Link 1", "Photo/Doc Link 2", "All Files",
                     "Expected Duration", "Gate Check-Ins", "Overstay Reason", "Checkout Type & Note",
+                    "Entry Type", "Parcel Item & Collection",
                 ],
-                "col_widths": [20, 14, 22, 22, 15, 20, 22, 15, 13, 16, 20, 26, 26, 26, 16, 16, 26, 26, 30, 18, 30, 28, 28],
+                "col_widths": [20, 14, 22, 22, 15, 20, 22, 15, 13, 16, 20, 26, 26, 26, 16, 16, 26, 26, 30, 18, 30, 28, 28, 12, 34],
                 "rows": v_rows,
             }
         )

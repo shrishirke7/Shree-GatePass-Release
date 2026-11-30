@@ -172,7 +172,12 @@ public class AlertMonitorService extends Service {
             String body = latest.optString("body", "New Visitor or Material update");
             String targetView = latest.optString("targetView", "visitors");
             String targetId = latest.optString("targetId", "");
-            NotificationHelper.showAlert(this, title, body, targetView, targetId, kind);
+            JSONObject meta = latest.optJSONObject("meta");
+            String uiKind = kind;
+            if ("visitor_stay_check".equals(kind) && meta != null && "parcel".equals(meta.optString("entry_type", ""))) {
+                uiKind = "parcel_arrived";
+            }
+            NotificationHelper.showAlert(this, title, body, targetView, targetId, uiKind);
         } catch (Exception ignored) {
         }
     }

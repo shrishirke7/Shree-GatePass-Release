@@ -68,6 +68,12 @@ CREATE TABLE IF NOT EXISTS visitor_passes (
     checkout_type TEXT NOT NULL DEFAULT '',
     checkout_note TEXT NOT NULL DEFAULT '',
     gate_checkins JSONB NOT NULL DEFAULT '[]'::jsonb,
+    entry_type TEXT NOT NULL DEFAULT 'visitor',
+    parcel_item TEXT NOT NULL DEFAULT '',
+    parcel_category TEXT NOT NULL DEFAULT '',
+    parcel_collected_by TEXT NOT NULL DEFAULT '',
+    parcel_collected_at TIMESTAMPTZ,
+    parcel_collection_note TEXT NOT NULL DEFAULT '',
     created_by TEXT NOT NULL DEFAULT 'Gate Kiosk',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -158,6 +164,12 @@ ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS stay_updates JSONB NOT NULL 
 ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS checkout_type TEXT NOT NULL DEFAULT '';
 ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS checkout_note TEXT NOT NULL DEFAULT '';
 ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS gate_checkins JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS entry_type TEXT NOT NULL DEFAULT 'visitor';
+ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS parcel_item TEXT NOT NULL DEFAULT '';
+ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS parcel_category TEXT NOT NULL DEFAULT '';
+ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS parcel_collected_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS parcel_collected_at TIMESTAMPTZ;
+ALTER TABLE visitor_passes ADD COLUMN IF NOT EXISTS parcel_collection_note TEXT NOT NULL DEFAULT '';
 ALTER TABLE material_gate_passes ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'org-default';
 ALTER TABLE notification_events ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'org-default';
 ALTER TABLE user_notification_prefs ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'org-default';
@@ -180,6 +192,7 @@ CREATE INDEX IF NOT EXISTS idx_gp_orgs_slug ON organizations (slug);
 CREATE INDEX IF NOT EXISTS idx_gp_visitors_org_status_time ON visitor_passes (org_id, status, entry_time DESC);
 CREATE INDEX IF NOT EXISTS idx_gp_visitors_dept ON visitor_passes (org_id, department, host_username);
 CREATE INDEX IF NOT EXISTS idx_gp_visitors_followup ON visitor_passes (org_id, status, expected_duration_minutes, next_followup_at);
+CREATE INDEX IF NOT EXISTS idx_gp_visitors_entry_type ON visitor_passes (org_id, entry_type, status, entry_time DESC);
 CREATE INDEX IF NOT EXISTS idx_gp_material_org_dir_time ON material_gate_passes (org_id, direction, entry_time DESC);
 CREATE INDEX IF NOT EXISTS idx_gp_material_returnable ON material_gate_passes (org_id, is_returnable, returned_at, expected_return_at);
 CREATE INDEX IF NOT EXISTS idx_gp_notif_org_ts ON notification_events (org_id, ts DESC);

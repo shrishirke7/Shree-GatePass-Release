@@ -94,14 +94,16 @@ public final class NotificationHelper {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
+        boolean isParcel = "parcel_arrived".equals(kind) && targetId != null && !targetId.isEmpty();
         boolean isStayCheck = "visitor_stay_check".equals(kind) && targetId != null && !targetId.isEmpty();
-        int nid = isStayCheck ? (30000 + Math.abs(targetId.hashCode() % 10000)) : NEXT_ID.incrementAndGet();
+        boolean hasDirectReply = isParcel || isStayCheck;
+        int nid = hasDirectReply ? (30000 + Math.abs(targetId.hashCode() % 10000)) : NEXT_ID.incrementAndGet();
 
         Intent intent = new Intent(ctx, MainActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         if (targetView != null) intent.putExtra("targetView", targetView);
         if (targetId != null) intent.putExtra("targetId", targetId);
-        if (isStayCheck) intent.putExtra("replyVisitor", targetId);
+        if (hasDirectReply) intent.putExtra("replyVisitor", targetId);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         PendingIntent pi = PendingIntent.getActivity(ctx, nid, intent, flags);
 
@@ -117,40 +119,46 @@ public final class NotificationHelper {
                 .setAutoCancel(true)
                 .setContentIntent(pi);
 
-        if (isStayCheck && Build.VERSION.SDK_INT >= 24) {
+        if (hasDirectReply && Build.VERSION.SDK_INT >= 24) {
             RemoteInput remoteInput = new RemoteInput.Builder(NotificationReplyReceiver.KEY_REPLY_REASON)
-                    .setLabel("Reason if still inside (e.g. Meeting pending)")
+                    .setLabel(isParcel
+                            ? "Pickup reply (e.g. Coming in 5m / Keep at gate)"
+                            : "Reason if still inside (e.g. Meeting pending)")
                     .build();
 
             Intent replyIntent = new Intent(ctx, NotificationReplyReceiver.class);
             replyIntent.setAction(NotificationReplyReceiver.ACTION_STILL_INSIDE);
             replyIntent.putExtra(NotificationReplyReceiver.EXTRA_VISITOR_ID, targetId);
             replyIntent.putExtra(NotificationReplyReceiver.EXTRA_NOTIF_ID, nid);
+            replyIntent.putExtra(NotificationReplyReceiver.EXTRA_IS_PARCEL, isParcel);
             int replyFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
             PendingIntent replyPi = PendingIntent.getBroadcast(ctx, nid * 2 + 1, replyIntent, replyFlags);
 
             Notification.Action replyAction = new Notification.Action.Builder(
                     Icon.createWithResource(ctx, R.drawable.ic_stat_gatepass),
-                    "⏳ Still Inside (Reply)",
+                    isParcel ? "💬 Reply (Note)" : "⏳ Still Inside (Reply)",
                     replyPi
             )
                     .addRemoteInput(remoteInput)
                     .setAllowGeneratedReplies(true)
                     .build();
 
-            Intent leftIntent = new Intent(ctx, NotificationReplyReceiver.class);
-            leftIntent.setAction(NotificationReplyReceiver.ACTION_MARK_LEFT);
-            leftIntent.putExtra(NotificationReplyReceiver.EXTRA_VISITOR_ID, targetId);
-            leftIntent.putExtra(NotificationReplyReceiver.EXTRA_NOTIF_ID, nid);
-            PendingIntent leftPi = PendingIntent.getBroadcast(ctx, nid * 2 + 2, leftIntent, flags);
+            Intent secondaryIntent = new Intent(ctx, NotificationReplyReceiver.class);
+            secondaryIntent.setAction(isParcel
+                    ? NotificationReplyReceiver.ACTION_MARK_COLLECTED
+                    : NotificationReplyReceiver.ACTION_MARK_LEFT);
+            secondaryIntent.putExtra(NotificationReplyReceiver.EXTRA_VISITOR_ID, targetId);
+            secondaryIntent.putExtra(NotificationReplyReceiver.EXTRA_NOTIF_ID, nid);
+            secondaryIntent.putExtra(NotificationReplyReceiver.EXTRA_IS_PARCEL, isParcel);
+            PendingIntent secPi = PendingIntent.getBroadcast(ctx, nid * 2 + 2, secondaryIntent, flags);
 
-            Notification.Action leftAction = new Notification.Action.Builder(
+            Notification.Action secAction = new Notification.Action.Builder(
                     Icon.createWithResource(ctx, R.drawable.ic_stat_gatepass),
-                    "🚪 Left / Out",
-                    leftPi
+                    isParcel ? "✓ Collected" : "🚪 Left / Out",
+                    secPi
             ).build();
 
-            b.addAction(replyAction).addAction(leftAction);
+            b.addAction(replyAction).addAction(secAction);
         }
 
         if (Build.VERSION.SDK_INT < 26) {

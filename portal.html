@@ -147,6 +147,10 @@
     .b-checkedout { background: #e2e8f0; color: #334155; }
     .b-rejected { background: #fee2e2; color: #991b1b; }
     .b-overdue { background: #fee2e2; color: #b91c1c; }
+    .b-atgate { background: #fff4e5; color: #9a4a05; }
+    .b-collected { background: #dcfce7; color: #166534; }
+    .b-parcel-tag { background: #e0f2fe; color: #075985; }
+    .dir-btn.active-parcel { border-color: #0d9488; background: #e6f7f5; color: #0f5c54; }
 
     .toast {
       position: fixed; bottom: 18px; right: 18px; max-width: 340px; background: #0f2920; color: #fff;
@@ -220,42 +224,61 @@
       <section id="secVisitor" class="panel-grid">
         <div class="card">
           <div class="card-hd">
-            <h2>🪪 Visitor Pass Gate Entry</h2>
+            <h2 id="vCardHeading">🪪 Visitor Pass Gate Entry</h2>
             <span class="clock-pill" id="vClockPill">Auto Time</span>
+          </div>
+          <div class="dir-switch">
+            <button type="button" id="btnEntryVisitor" class="dir-btn active-in" onclick="setVisitorEntryType('visitor')">🪪 Visitor Visit</button>
+            <button type="button" id="btnEntryParcel" class="dir-btn" onclick="setVisitorEntryType('parcel')">📦 Parcel / Food Delivery</button>
           </div>
           <form id="visitorForm" onsubmit="submitVisitor(event)">
             <div class="form-grid">
               <div class="field"><label for="vFactory">Factory / Plant *</label><select id="vFactory" required onchange="refreshHostsOnly('v')"></select></div>
-              <div class="field"><label for="vDept">Department to Visit *</label><select id="vDept" required onchange="refreshHostsOnly('v')"></select></div>
+              <div class="field"><label for="vDept" id="lblVDept">Department to Visit *</label><select id="vDept" required onchange="refreshHostsOnly('v')"></select></div>
               <div class="field full">
-                <label for="vHost">Whom to Meet (Specific User — Optional)</label>
+                <label for="vHost" id="lblVHost">Whom to Meet (Specific User — Optional)</label>
                 <select id="vHost"><option value="">Anyone in Selected Department (Notify Whole Dept)</option></select>
-                <div class="routing-hint"><b>Targeted Notification:</b> Choose a specific person to notify <b>only that user</b>, or leave blank to notify <b>everyone in that department</b>.</div>
+                <div class="routing-hint" id="vHostHint"><b>Targeted Notification:</b> Choose a specific person to notify <b>only that user</b>, or leave blank to notify <b>everyone in that department</b>.</div>
               </div>
-              <div class="field"><label for="vName">Visitor Full Name *</label><input id="vName" required placeholder="e.g. Rajesh Patil"></div>
-              <div class="field"><label for="vPhone">Mobile Number *</label><input id="vPhone" type="tel" required placeholder="10-digit mobile"></div>
-              <div class="field"><label for="vCompany">Company / City</label><input id="vCompany" placeholder="Company or native place"></div>
-              <div class="field"><label for="vPurpose">Purpose of Visit *</label><input id="vPurpose" required placeholder="Meeting / Delivery / Service"></div>
+              <div id="vParcelBox" class="field full hidden" style="background:#f3faf8;border:1px solid #bce0d6;border-radius:12px;padding:10px 12px">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+                  <span style="font-size:11.5px;font-weight:800;color:#0f5c54">Quick Item Type:</span>
+                  <button type="button" class="filter-chip" onclick="pickParcelPreset('Food / Tiffin', 15)">🍔 Food / Vadapav</button>
+                  <button type="button" class="filter-chip" onclick="pickParcelPreset('Personal Parcel', 30)">📦 Courier / Box</button>
+                  <button type="button" class="filter-chip" onclick="pickParcelPreset('Documents', 30)">📄 Documents</button>
+                  <button type="button" class="filter-chip" onclick="pickParcelPreset('Sample / Spare', 30)">🔧 Sample</button>
+                </div>
+                <div class="form-grid">
+                  <div class="field"><label for="vParcelItem">Parcel / Food / Item Name *</label><input id="vParcelItem" placeholder="e.g. Vadapav (Hotel Sai), Amazon Parcel"></div>
+                  <div class="field"><label for="vParcelCat">Parcel Category</label><select id="vParcelCat"><option value="Food / Tiffin">Food / Tiffin</option><option value="Personal Parcel">Personal Parcel</option><option value="Courier / Document">Courier / Document</option><option value="Sample / Spare">Sample / Spare</option><option value="Other Delivery">Other Delivery</option></select></div>
+                </div>
+              </div>
+              <div class="field"><label for="vName" id="lblVName">Visitor Full Name *</label><input id="vName" required placeholder="e.g. Rajesh Patil"></div>
+              <div class="field"><label for="vPhone" id="lblVPhone">Mobile Number *</label><input id="vPhone" type="tel" required placeholder="10-digit mobile"></div>
+              <div class="field"><label for="vCompany" id="lblVCompany">Company / City</label><input id="vCompany" placeholder="Company or native place"></div>
+              <div class="field"><label for="vPurpose" id="lblVPurpose">Purpose of Visit *</label><input id="vPurpose" required placeholder="Meeting / Delivery / Service"></div>
               <div class="field"><label for="vVehicle">Vehicle No</label><input id="vVehicle" placeholder="e.g. MH-12-AB-1234"></div>
               <div class="field">
-                <label for="vDuration">Expected Visit Duration *</label>
+                <label for="vDuration" id="lblVDuration">Expected Visit Duration *</label>
                 <div style="display:flex;gap:6px">
                   <select id="vDuration" onchange="toggleVisitorDurationCustom()">
+                    <option value="15">15 Minutes (Quick / Food)</option>
                     <option value="30">30 Minutes (Half Hour)</option>
                     <option value="60" selected>1 Hour</option>
                     <option value="120">2 Hours</option>
                     <option value="180">3 Hours</option>
                     <option value="240">4 Hours</option>
                     <option value="480">Full Day (8 Hours)</option>
+                    <option value="0">No Follow-Up Reminder</option>
                     <option value="custom">Custom (Minutes)</option>
                   </select>
                   <input id="vDurationCustom" type="number" min="5" max="1440" value="45" class="hidden" style="width:105px" placeholder="Mins">
                 </div>
               </div>
-              <div class="field full"><label for="vNotes">Gate Notes</label><input id="vNotes" placeholder="Pass count / items carried"></div>
+              <div class="field full"><label for="vNotes" id="lblVNotes">Gate Notes</label><input id="vNotes" placeholder="Pass count / items carried"></div>
 
               <div class="field">
-                <label>Visitor Selfie / Face Photos</label>
+                <label id="lblVSelfie">Visitor Selfie / Face Photos</label>
                 <div class="photo-box">
                   <div class="photo-actions">
                     <button type="button" class="mini-btn cam" onclick="triggerPhotoCapture('vSelfie', true)">📷 Camera</button>
@@ -265,7 +288,7 @@
                 </div>
               </div>
               <div class="field">
-                <label>ID Card / Visiting Card Photos</label>
+                <label id="lblVId">ID Card / Visiting Card Photos</label>
                 <div class="photo-box">
                   <div class="photo-actions">
                     <button type="button" class="mini-btn cam" onclick="triggerPhotoCapture('vId', true)">📷 Camera</button>
@@ -283,6 +306,8 @@
           <div class="card-hd"><h2>Live Gate Queue</h2><button type="button" class="mini-btn" onclick="loadQueues()">↻ Refresh</button></div>
           <div class="queue-filters" id="vFilterBar">
             <button type="button" class="filter-chip active" onclick="setVFilter('all', this)">All</button>
+            <button type="button" class="filter-chip" onclick="setVFilter('At Gate', this)">📦 Parcel at Gate</button>
+            <button type="button" class="filter-chip" onclick="setVFilter('PARCELS', this)">📦 All Parcels</button>
             <button type="button" class="filter-chip" onclick="setVFilter('Pending', this)">Pending</button>
             <button type="button" class="filter-chip" onclick="setVFilter('Approved', this)">Approved (Allow In)</button>
             <button type="button" class="filter-chip" onclick="setVFilter('Checked In', this)">Inside</button>
@@ -347,6 +372,7 @@
       lastOptionsSig: '',
       visitors: [],
       gatePasses: [],
+      vEntryType: 'visitor',
       vFilter: 'all',
       mFilter: 'all',
       matDir: 'IN',
@@ -494,6 +520,52 @@
     document.getElementById('hiddenCamInput').addEventListener('change', e => { if (e.target.files?.length) uploadFilesToServer(e.target.files, STATE.activeCaptureBucket); });
     document.getElementById('hiddenFileInput').addEventListener('change', e => { if (e.target.files?.length) uploadFilesToServer(e.target.files, STATE.activeCaptureBucket); });
 
+    function setVisitorEntryType(mode) {
+      const isP = mode === 'parcel';
+      STATE.vEntryType = isP ? 'parcel' : 'visitor';
+      document.getElementById('btnEntryVisitor').className = 'dir-btn' + (isP ? '' : ' active-in');
+      document.getElementById('btnEntryParcel').className = 'dir-btn' + (isP ? ' active-parcel' : '');
+      document.getElementById('vParcelBox')?.classList.toggle('hidden', !isP);
+      document.getElementById('vCardHeading').textContent = isP ? '📦 Parcel / Food Delivery Drop-Off' : '🪪 Visitor Pass Gate Entry';
+      document.getElementById('lblVDept').textContent = isP ? 'Recipient Department *' : 'Department to Visit *';
+      document.getElementById('lblVHost').textContent = isP ? 'Parcel For (Employee / Recipient — Notify Directly)' : 'Whom to Meet (Specific User — Optional)';
+      document.getElementById('vHostHint').innerHTML = isP
+        ? '<b>Instant Collection Alert:</b> Select the exact person who ordered/owns this parcel so they immediately get a notification to collect it!'
+        : '<b>Targeted Notification:</b> Choose a specific person to notify <b>only that user</b>, or leave blank to notify <b>everyone in that department</b>.';
+      document.getElementById('lblVName').textContent = isP ? 'Delivery Person / Rider Name (Optional)' : 'Visitor Full Name *';
+      document.getElementById('lblVPhone').textContent = isP ? 'Rider Mobile (Optional)' : 'Mobile Number *';
+      document.getElementById('lblVCompany').textContent = isP ? 'Hotel / Courier / Sender Name' : 'Company / City';
+      document.getElementById('lblVPurpose').textContent = isP ? 'Order / Package Remarks' : 'Purpose of Visit *';
+      document.getElementById('lblVDuration').textContent = isP ? 'Pickup Reminder (If Uncollected)' : 'Expected Visit Duration *';
+      document.getElementById('lblVNotes').textContent = isP ? 'Drop Location / Notes (e.g. Gate Desk, Prepaid/COD)' : 'Gate Notes';
+      document.getElementById('lblVSelfie').textContent = isP ? 'Parcel / Food Packet Photos' : 'Visitor Selfie / Face Photos';
+      document.getElementById('lblVId').textContent = isP ? 'Bill / Slip / Rider Photos' : 'ID Card / Visiting Card Photos';
+
+      const vNameEl = document.getElementById('vName');
+      const vPhoneEl = document.getElementById('vPhone');
+      const vCompanyEl = document.getElementById('vCompany');
+      const vPurposeEl = document.getElementById('vPurpose');
+      const vItemEl = document.getElementById('vParcelItem');
+      const vDurEl = document.getElementById('vDuration');
+      vNameEl.required = !isP;
+      vNameEl.placeholder = isP ? 'e.g. Raju (or leave blank)' : 'e.g. Rajesh Patil';
+      vPhoneEl.required = !isP;
+      vPhoneEl.placeholder = isP ? 'Optional' : '10-digit mobile';
+      vCompanyEl.placeholder = isP ? 'e.g. Joshi Hotel, Zomato, Swiggy, BlueDart' : 'Company or native place';
+      vPurposeEl.required = !isP;
+      vPurposeEl.placeholder = isP ? 'Optional extra order details' : 'Meeting / Delivery / Service';
+      vItemEl.required = isP;
+      vDurEl.value = isP ? '15' : '60';
+      toggleVisitorDurationCustom();
+      document.getElementById('vSubmitBtn').textContent = isP ? 'Log Parcel & Notify Recipient →' : 'Send Visitor Entry Request →';
+    }
+    function pickParcelPreset(cat, mins) {
+      const catEl = document.getElementById('vParcelCat');
+      if (catEl) catEl.value = cat;
+      const durEl = document.getElementById('vDuration');
+      if (durEl && mins !== undefined) { durEl.value = String(mins); toggleVisitorDurationCustom(); }
+      document.getElementById('vParcelItem')?.focus();
+    }
     function toggleVisitorDurationCustom() {
       const sel = document.getElementById('vDuration');
       const cust = document.getElementById('vDurationCustom');
@@ -506,6 +578,9 @@
         const m = Math.max(5, Math.min(1440, parseInt(document.getElementById('vDurationCustom')?.value || '45', 10) || 45));
         return { expectedDurationMinutes: m, expectedDurationLabel: '' };
       }
+      if (sel.value === '0') {
+        return { expectedDurationMinutes: 0, expectedDurationLabel: 'No Reminder' };
+      }
       const m = parseInt(sel.value || '60', 10) || 60;
       const lbl = sel.options[sel.selectedIndex]?.textContent || '';
       return { expectedDurationMinutes: m, expectedDurationLabel: lbl };
@@ -514,12 +589,16 @@
       e.preventDefault();
       const btn = document.getElementById('vSubmitBtn'), hostSel = document.getElementById('vHost'), hostOpt = hostSel.options[hostSel.selectedIndex];
       const dur = getVisitorDurationPayload();
-      btn.disabled = true; btn.textContent = 'Sending request…';
+      const isP = STATE.vEntryType === 'parcel';
+      btn.disabled = true; btn.textContent = isP ? 'Logging parcel & notifying…' : 'Sending request…';
       try {
         const r = await fetch('/api/public/visitors', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             orgSlug: STATE.orgSlug,
+            entryType: STATE.vEntryType,
+            parcelItem: isP ? (document.getElementById('vParcelItem')?.value.trim() || '') : '',
+            parcelCategory: isP ? (document.getElementById('vParcelCat')?.value || '') : '',
             factory: document.getElementById('vFactory').value,
             department: document.getElementById('vDept').value,
             hostUsername: hostSel.value,
@@ -537,12 +616,13 @@
         });
         const body = await r.json();
         if (!r.ok) throw new Error(body.error || 'Could not submit visitor entry');
-        e.target.reset(); toggleVisitorDurationCustom(); STATE.photos.vSelfie = []; STATE.photos.vId = [];
+        const prevType = STATE.vEntryType;
+        e.target.reset(); setVisitorEntryType(prevType); STATE.photos.vSelfie = []; STATE.photos.vId = [];
         renderThumbStrip('vSelfie'); renderThumbStrip('vId'); refreshHostsOnly('v');
-        showToast('Visitor pass sent! Targeted alert delivered.');
+        showToast(isP ? 'Parcel logged! Recipient notified to collect.' : 'Visitor pass sent! Targeted alert delivered.');
         await loadQueues();
       } catch (err) { showToast(err.message, true); }
-      finally { btn.disabled = false; btn.textContent = 'Send Visitor Entry Request →'; }
+      finally { btn.disabled = false; setVisitorEntryType(STATE.vEntryType); }
     }
 
     async function submitMaterial(e) {
@@ -578,6 +658,8 @@
     function setMFilter(val, btn) { STATE.mFilter = val; document.querySelectorAll('#mFilterBar .filter-chip').forEach(b => b.classList.remove('active')); btn.classList.add('active'); renderQueues(); }
     function statusBadge(status) {
       const s = String(status || 'Pending');
+      if (s === 'At Gate') return '<span class="badge b-atgate">📦 At Gate · Collect</span>';
+      if (s === 'Collected') return '<span class="badge b-collected">✓ Collected</span>';
       if (s === 'Approved') return '<span class="badge b-approved">✓ Approved · Allow Inside</span>';
       if (s === 'Checked In') return '<span class="badge b-checkedin">📍 Checked In (Meeting)</span>';
       if (s === 'Checked Out') return '<span class="badge b-checkedout">🚪 Checked Out</span>';
@@ -593,7 +675,8 @@
         });
         const body = await r.json();
         if (!r.ok) throw new Error(body.error || 'Action failed');
-        showToast(`Visitor updated: ${body.visitor.status}`); await loadQueues();
+        showToast(body.visitor?.status === 'Collected' ? `Parcel marked Collected!` : `Visitor updated: ${body.visitor.status}`);
+        await loadQueues();
       } catch (err) { showToast(err.message, true); }
     }
     async function kioskReturnMaterial(gid) {
@@ -609,22 +692,32 @@
     }
     function renderQueues() {
       if (STATE.portalModules.visitor) {
-        const vList = STATE.visitors.filter(v => STATE.vFilter === 'all' || v.status === STATE.vFilter);
+        const vList = STATE.visitors.filter(v => STATE.vFilter === 'PARCELS' ? v.entryType === 'parcel' : (STATE.vFilter === 'all' || v.status === STATE.vFilter));
         document.getElementById('vQueueList').innerHTML = vList.length ? vList.map(v => {
-          const durTxt = v.expectedDurationLabel ? ` · ⏱ ${esc(v.expectedDurationLabel)}` : '';
-          const gateTxt = (v.status === 'Approved' && v.totalGateCount > 1)
+          const isP = v.entryType === 'parcel';
+          const durTxt = v.expectedDurationLabel && !isP ? ` · ⏱ ${esc(v.expectedDurationLabel)}` : '';
+          const gateTxt = (!isP && v.status === 'Approved' && v.totalGateCount > 1)
             ? `<br><span style="color:var(--accent-dark);font-weight:700">🛡 Gate ${v.completedGateCount}/${v.totalGateCount}${v.nextGateLayer ? ` · Next: ${esc(v.nextGateLayer.name)}` : ''}</span>`
             : '';
           const stayBadge = v.isOverstay
-            ? ' <span class="badge b-overdue">⚠ Time Elapsed</span>'
-            : (v.checkoutType ? ` <span class="badge b-checkedout">${esc(v.checkoutType)}</span>` : '');
+            ? ` <span class="badge b-overdue">${isP ? '⚠ Pickup Pending' : '⚠ Time Elapsed'}</span>`
+            : (!isP && v.checkoutType ? ` <span class="badge b-checkedout">${esc(v.checkoutType)}</span>` : '');
+          const headTitle = isP
+            ? `<span class="badge b-parcel-tag" style="margin-right:4px">📦 PARCEL</span>${esc(v.parcelItem || v.visitorName)}`
+            : esc(v.visitorName);
+          const subMeta = isP
+            ? `${esc(v.parcelCategory || 'Parcel')} · ${esc(v.company || 'Sender')}${v.visitorName ? ` · Rider: ${esc(v.visitorName)}` : ''}<br>For: <b>${esc(v.hostName || v.department || 'Team')}</b> (${esc(v.department || 'General')}) · ${esc(v.factory || 'Gate')}<br>Arrived: ${new Date(v.entryTime).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${v.parcelCollectedBy ? ` · Collected: <b>${esc(v.parcelCollectedBy)}</b>` : ''}${v.overstayReason ? `<br><span style="color:#075985">💬 ${esc(v.overstayReason)}</span>` : ''}`
+            : `${esc(v.company || 'Visitor')} · 📞 ${esc(v.phone || '-')}${durTxt}<br>Meet: <b>${esc(v.hostName || v.department || 'Plant')}</b> (${esc(v.department || 'General')}) · ${esc(v.factory || 'Gate')}<br>Entry: ${new Date(v.entryTime).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${v.approvedBy ? ` · Approved by <b>${esc(v.approvedBy)}</b>` : ''}${gateTxt}`;
+          const actBtn = v.status === 'At Gate'
+            ? `<div style="margin-top:8px"><button type="button" class="mini-btn" onclick="kioskVisitorAction('${esc(v.id)}','collect')">✓ Mark Collected</button></div>`
+            : ((v.status === 'Approved' || v.status === 'Checked In') ? `<div style="margin-top:8px"><button type="button" class="mini-btn" onclick="kioskVisitorAction('${esc(v.id)}','checkout')">🚪 Check Out</button></div>` : '');
           return `
           <div class="q-item"><div class="q-top"><div>
-            <div class="q-name">${esc(v.visitorName)} <span style="font-weight:600;color:var(--muted);font-size:12px">(${esc(v.id)})</span></div>
-            <div class="q-meta">${esc(v.company || 'Visitor')} · 📞 ${esc(v.phone || '-')}${durTxt}<br>Meet: <b>${esc(v.hostName || v.department || 'Plant')}</b> (${esc(v.department || 'General')}) · ${esc(v.factory || 'Gate')}<br>Entry: ${new Date(v.entryTime).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${v.approvedBy ? ` · Approved by <b>${esc(v.approvedBy)}</b>` : ''}${gateTxt}</div>
-          </div><div style="text-align:right">${statusBadge(v.status)}${stayBadge}${(v.status === 'Approved' || v.status === 'Checked In') ? `<div style="margin-top:8px"><button type="button" class="mini-btn" onclick="kioskVisitorAction('${esc(v.id)}','checkout')">🚪 Check Out</button></div>` : ''}</div></div></div>
+            <div class="q-name">${headTitle} <span style="font-weight:600;color:var(--muted);font-size:12px">(${esc(v.id)})</span></div>
+            <div class="q-meta">${subMeta}</div>
+          </div><div style="text-align:right">${statusBadge(v.status)}${stayBadge}${actBtn}</div></div></div>
         `;
-        }).join('') : '<div class="q-meta">No visitor passes in this view yet.</div>';
+        }).join('') : '<div class="q-meta">No visitor passes or parcels in this view yet.</div>';
       }
 
       if (STATE.portalModules.material) {

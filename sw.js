@@ -96,10 +96,15 @@ self.addEventListener('message', (event) => {
       data: {}
     }, options);
 
-    if (notifOptions.data && notifOptions.data.kind === 'visitor_stay_check' && notifOptions.data.targetId) {
+    const isParcelAlert = notifOptions.data && (notifOptions.data.kind === 'parcel_arrived' || notifOptions.data.entryType === 'parcel') && notifOptions.data.targetId;
+    const isStayAlert = notifOptions.data && notifOptions.data.kind === 'visitor_stay_check' && notifOptions.data.targetId;
+    if (isParcelAlert || isStayAlert) {
       notifOptions.requireInteraction = true;
       if (!notifOptions.actions || !notifOptions.actions.length) {
-        notifOptions.actions = [
+        notifOptions.actions = isParcelAlert ? [
+          { action: 'still_inside', type: 'text', title: '💬 Reply (Coming / Note)', placeholder: 'e.g. Coming in 5 mins / Hand to Suresh' },
+          { action: 'mark_collected', title: '✓ Collected' }
+        ] : [
           { action: 'still_inside', type: 'text', title: '⏳ Still Inside (Reply)', placeholder: 'Reason (e.g. Meeting pending)' },
           { action: 'mark_left', title: '🚪 Left / Out' }
         ];
@@ -155,7 +160,7 @@ self.addEventListener('notificationclick', (event) => {
   const vid = data.targetId || data.id || '';
   const targetUrl = data.url || `/?view=${encodeURIComponent(view)}`;
 
-  if ((action === 'still_inside' || action === 'mark_left') && vid) {
+  if ((action === 'still_inside' || action === 'mark_left' || action === 'mark_collected') && vid) {
     const replyText = (event.reply || '').trim();
     if (action === 'still_inside' && !replyText) {
       const replyUrl = `/?view=visitors&replyVisitor=${encodeURIComponent(vid)}`;
@@ -169,15 +174,19 @@ self.addEventListener('notificationclick', (event) => {
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'ShreeGatePass' },
           body: JSON.stringify(
-            action === 'mark_left'
+            action === 'mark_collected'
+              ? { action: 'collected', reason: replyText || 'Marked collected directly from notification bar' }
+              : action === 'mark_left'
               ? { action: 'left', reason: replyText || 'Marked left directly from notification bar' }
-              : { action: 'still_inside', reason: replyText, extendMinutes: 30 }
+              : { action: 'still_inside', reason: replyText, extendMinutes: data.entryType === 'parcel' ? 15 : 30 }
           )
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        const msg = action === 'mark_left'
+        const msg = action === 'mark_collected'
+          ? 'Parcel marked collected from notification bar'
+          : action === 'mark_left'
           ? 'Visitor checked out from notification bar'
-          : 'Visitor stay extended & reason saved from notification bar';
+          : (data.entryType === 'parcel' ? 'Pickup reply sent from notification bar' : 'Visitor stay extended & reason saved from notification bar');
         await broadcastVisitorUpdated(vid, action, msg);
         await self.registration.showNotification('Shree GatePass · Updated', {
           body: msg,
